@@ -1,0 +1,10 @@
+PLAN.md
+out/
+out1/
+out2/
+node_modules/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store

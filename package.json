@@ -1,0 +1,1 @@
+{"name":"tideline-derby","private":true,"scripts":{"handin":"node main.ts","serve":"node serve.ts","test":"node --test tests/"},"type":"module"}
