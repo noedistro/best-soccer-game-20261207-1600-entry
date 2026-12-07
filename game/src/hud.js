@@ -1,5 +1,6 @@
 // Match HUD and screens: scoreboard, Shape and stamina pills, banners, programme and full-time.
-import { DIFFICULTY, SHAPE, VIEW } from './config.js';
+import { DIFFICULTY, ONE_TOUCH_MAX_HOLD, PITCH, SHAPE, SYSTEMS, VIEW } from './config.js';
+import { ballTelemetry, beatenPhrase } from './arcshot.js';
 import { CLUBS } from './clubs.js';
 import { FEATS, featCount } from './feats.js';
 import { MOVES, moveById } from './moves.js';
@@ -67,24 +68,51 @@ export function drawLedger(ctx, state) {
   text(ctx, `POS ${possession[0]}% · SHOTS ${state.stats[0].shots}-${state.stats[1].shots} · MOVES ${moves}/${MOVES.length}`, 1071, 38, 20, INK, 'center', 800);
 }
 
+export function telemetryLine(state) {
+  const ball = state.ball;
+  if (state.phase !== 'play' || ball.owner) return null;
+  if (!ball.passTarget && !ball.shot) return null;
+  const telemetry = ballTelemetry(ball);
+  const parts = [`BALL ${Math.round(telemetry.speedPxS)} px/s`];
+  if (ball.shot) parts.push(`APEX ${Math.round(telemetry.apexPx)}px`);
+  parts.push(`POWER ${telemetry.powerPct}%`);
+  if (telemetry.curlDir !== 0) parts.push(`CURL ${telemetry.curlDir > 0 ? '→' : '←'}`);
+  const meta = ball.passMeta;
+  if (meta && meta.inTriangle && meta.holdSeconds <= ONE_TOUCH_MAX_HOLD) parts.push('ONE-TOUCH');
+  return parts.join(' · ');
+}
+
+export function drawTelemetryPill(ctx, state) {
+  const line = telemetryLine(state);
+  if (!line) return;
+  plate(ctx, 930, 58, 336, 26);
+  text(ctx, line, 1098, 77, fitSize(ctx, line, 320, 20), '#7be0d3', 'center', 800);
+}
+
 export function drawMoveBanner(ctx, state) {
   if (state.phase === 'goal') return;
   if (!state.banner || state.banner.untilTick <= state.tick) return;
   const move = moveById(state.banner.moveId);
   if (!move) return;
   plate(ctx, 360, 66, 560, 56, 'rgba(20,34,52,0.94)');
-  text(ctx, `${move.name.toUpperCase()} — Shape +1`, 640, 104, 34, GOLD, 'center', 800);
+  const bannerLabel = `${move.name.toUpperCase()} — Shape +1`;
+  text(ctx, bannerLabel, 640, 104, fitSize(ctx, bannerLabel, 540, 34), GOLD, 'center', 800);
 }
 
 export function drawScorerPlate(ctx, state) {
   if (state.phase !== 'goal' || !state.scorerPlate) return;
   plate(ctx, 350, 252, 580, 168, 'rgba(12,26,20,0.97)');
-  text(ctx, 'GOAL!', 640, 330, 72, GOLD, 'center', 900);
+  text(ctx, 'GOAL!', 640, 324, 72, GOLD, 'center', 900);
   const plateInfo = state.scorerPlate;
   const move = plateInfo.moveId ? moveById(plateInfo.moveId) : null;
-  const suffix = move ? ` · ${move.name}` : '';
-  text(ctx, `${plateInfo.name} ${plateInfo.minute}'${suffix}`, 640, 374, 30, INK, 'center', 800);
-  text(ctx, `${state.teams[0].club.short} ${state.score[0]}-${state.score[1]} ${state.teams[1].club.short}`, 640, 406, 24, '#b9c7d6', 'center');
+  const phrase = beatenPhrase(plateInfo.beatenBy);
+  const suffix = `${move ? ` · ${move.name}` : ''}${phrase ? ` · ${phrase}` : ''}`;
+  const scorerLine = `${plateInfo.name} ${plateInfo.minute}'${suffix}`;
+  text(ctx, scorerLine, 640, 362, fitSize(ctx, scorerLine, 540, 30), INK, 'center', 800);
+  if (plateInfo.apexPx >= 20) {
+    text(ctx, `APEX ${Math.round(plateInfo.apexPx)}px · POWER ${plateInfo.powerPct}%`, 640, 390, 20, '#7be0d3', 'center', 800);
+  }
+  text(ctx, `${state.teams[0].club.short} ${state.score[0]}-${state.score[1]} ${state.teams[1].club.short}`, 640, 414, 22, '#b9c7d6', 'center');
 }
 
 export function drawHalftimePlate(ctx, state) {
@@ -107,6 +135,7 @@ export function drawMatchHud(ctx, state) {
   drawShapePill(ctx, state);
   drawStaminaPill(ctx, state);
   drawLedger(ctx, state);
+  drawTelemetryPill(ctx, state);
   drawMoveBanner(ctx, state);
   drawScorerPlate(ctx, state);
   drawHalftimePlate(ctx, state);
@@ -122,11 +151,11 @@ export function drawPaused(ctx) {
 }
 
 function drawPips(ctx, label, value, x, y) {
-  text(ctx, label, x, y + 5, 14, '#b9c7d6', 'left');
+  text(ctx, label, x, y + 4, 11, '#b9c7d6', 'left');
   for (let i = 0; i < 5; i += 1) {
     ctx.fillStyle = i < value ? GOLD : 'rgba(244,247,250,0.2)';
     ctx.beginPath();
-    ctx.arc(x + 58 + i * 15, y, 5, 0, Math.PI * 2);
+    ctx.arc(x + 38 + i * 10, y, 3.6, 0, Math.PI * 2);
     ctx.fill();
   }
 }
@@ -148,19 +177,110 @@ function drawClubCell(ctx, club, x, y, w, h, isPlayer) {
   }
   ctx.fillStyle = club.base;
   ctx.beginPath();
-  ctx.arc(x + 34, y + 34, 22, 0, Math.PI * 2);
+  ctx.arc(x + 30, y + 28, 19, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = club.accent;
   ctx.lineWidth = 3;
   ctx.stroke();
-  text(ctx, club.short, x + 34, y + 41, 15, club.accent, 'center', 900);
-  if (isPlayer) text(ctx, 'YOU', x + 34, y + 74, 14, GOLD, 'center', 900);
-  text(ctx, club.name, x + 66, y + 30, fitSize(ctx, club.name, w - 168, 23), INK, 'left', 800);
-  text(ctx, pitchById(club.homePitch).name, x + 66, y + 52, 15, '#b9c7d6', 'left');
-  drawPips(ctx, 'PACE', club.ratings.pace, x + 66, y + 74);
-  drawPips(ctx, 'PRESS', club.ratings.press, x + 190, y + 74);
-  drawPips(ctx, 'FINISH', club.ratings.finish, x + 66, y + 94);
-  drawKitSwatch(ctx, club, x + w - 60, y + 14, 46, 36);
+  text(ctx, club.short, x + 30, y + 34, 14, club.accent, 'center', 900);
+  if (isPlayer) text(ctx, 'YOU', x + 30, y + 62, 13, GOLD, 'center', 900);
+  text(ctx, club.name, x + 58, y + 26, fitSize(ctx, club.name, w - 160, 22), INK, 'left', 800);
+  text(ctx, pitchById(club.homePitch).name, x + 58, y + 46, 14, '#b9c7d6', 'left');
+  drawPips(ctx, 'PACE', club.ratings.pace, x + 58, y + 68);
+  drawPips(ctx, 'PRESS', club.ratings.press, x + 148, y + 68);
+  drawPips(ctx, 'FINISH', club.ratings.finish, x + 238, y + 68);
+  drawKitSwatch(ctx, club, x + w - 58, y + 10, 44, 32);
+}
+
+function drawArcDiagram(ctx, x, y) {
+  ctx.strokeStyle = '#7be0d3';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(x + 14, y + 26);
+  ctx.quadraticCurveTo(x + 80, y - 16, x + 150, y + 18);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(244,247,250,0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x + 14, y + 30);
+  ctx.lineTo(x + 150, y + 30);
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(x + 82, y + 2, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = GOLD;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(x + 82, y + 2, 9, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#ff5d5d';
+  ctx.fillRect(x + 158, y + 8, 5, 24);
+  ctx.strokeStyle = GOLD;
+  ctx.beginPath();
+  ctx.arc(x + 140, y + 22, 6, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+function drawTrapDiagram(ctx, x, y) {
+  const carrier = { x: x + 150, y: y + 16 };
+  for (const presser of [{ x: x + 60, y: y + 6 }, { x: x + 78, y: y + 26 }]) {
+    ctx.fillStyle = 'rgba(255,93,93,0.2)';
+    ctx.beginPath();
+    ctx.moveTo(presser.x, presser.y);
+    ctx.lineTo(carrier.x, carrier.y - 9);
+    ctx.lineTo(carrier.x, carrier.y + 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ff5d5d';
+    ctx.beginPath();
+    ctx.arc(presser.x, presser.y, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(carrier.x, carrier.y, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#7be07b';
+  ctx.fillRect(x + 48, y + 30, 26, 4);
+}
+
+function drawTriangleDiagram(ctx, x, y) {
+  const points = [{ x: x + 30, y: y + 24 }, { x: x + 110, y: y + 24 }, { x: x + 70, y: y + 2 }];
+  ctx.strokeStyle = GOLD;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  ctx.lineTo(points[1].x, points[1].y);
+  ctx.lineTo(points[2].x, points[2].y);
+  ctx.closePath();
+  ctx.stroke();
+  for (const point of points) {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#7be0d3';
+  ctx.beginPath();
+  ctx.arc(x + 70, y + 24, 4, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+export function drawHowWePlay(ctx) {
+  plate(ctx, 36, 496, 722, 92, 'rgba(16,30,46,0.97)');
+  text(ctx, 'HOW WE PLAY', 56, 520, 18, GOLD, 'left', 900);
+  const diagrams = [
+    { draw: drawArcDiagram, label: SYSTEMS.arc },
+    { draw: drawTrapDiagram, label: SYSTEMS.trap },
+    { draw: drawTriangleDiagram, label: SYSTEMS.triangle },
+  ];
+  diagrams.forEach((diagram, index) => {
+    const x = 48 + index * 240;
+    diagram.draw(ctx, x, 526);
+    text(ctx, diagram.label, x + 95, 576, 16, INK, 'center', 800);
+  });
+  text(ctx, 'arc beats the dive · trap breaks when legs go · triangle speeds the pass', 742, 520, 14, '#b9c7d6', 'right');
 }
 
 export function programmeButtons() {
@@ -181,12 +301,13 @@ export function drawProgramme(ctx, season, ui = {}) {
   text(ctx, `90-second matches · ${MOVES.length} named moves · ${FEATS.length} feats · passes build Shape`, 640, 92, 21, GOLD, 'center');
 
   const cellW = 352;
-  const cellH = 104;
+  const cellH = 86;
   CLUBS.forEach((club, index) => {
     const col = index % 2;
     const row = Math.floor(index / 2);
-    drawClubCell(ctx, club, 36 + col * (cellW + 10), 120 + row * (cellH + 10), cellW, cellH, index === season.playerClub);
+    drawClubCell(ctx, club, 36 + col * (cellW + 10), 120 + row * (cellH + 8), cellW, cellH, index === season.playerClub);
   });
+  drawHowWePlay(ctx);
 
   plate(ctx, 770, 120, 474, 446);
   text(ctx, 'LEAGUE TABLE', 794, 154, 26, INK, 'left', 900);
@@ -254,6 +375,47 @@ export function fulltimeButtons(season) {
   ];
 }
 
+export function drawShotChart(ctx, state) {
+  plate(ctx, 664, 380, 400, 160, 'rgba(16,30,46,0.97)');
+  text(ctx, 'SHOT CHART', 680, 404, 18, GOLD, 'left', 900);
+  const chartX = 680;
+  const chartY = 412;
+  const chartW = 368;
+  const chartH = 112;
+  ctx.fillStyle = '#1d4d2e';
+  ctx.fillRect(chartX, chartY, chartW, chartH);
+  ctx.strokeStyle = 'rgba(244,247,250,0.8)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(chartX, chartY, chartW, chartH);
+  ctx.beginPath();
+  ctx.moveTo(chartX + chartW / 2, chartY);
+  ctx.lineTo(chartX + chartW / 2, chartY + chartH);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(chartX + chartW / 2, chartY + chartH / 2, 14, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeRect(chartX, chartY + chartH / 2 - 24, 34, 48);
+  ctx.strokeRect(chartX + chartW - 34, chartY + chartH / 2 - 24, 34, 48);
+  for (const team of [0, 1]) {
+    for (const shot of state.stats[team].shotLog) {
+      const px = chartX + ((shot.x - PITCH.x) / PITCH.w) * chartW;
+      const py = chartY + ((shot.y - PITCH.y) / PITCH.h) * chartH;
+      ctx.fillStyle = shot.onTarget ? GOLD : '#8a97a5';
+      ctx.beginPath();
+      ctx.arc(px, py, 4, 0, Math.PI * 2);
+      ctx.fill();
+      if (shot.goal) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(px, py, 7, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  }
+  text(ctx, 'gold on target · grey off · ring goal', 864, 536, 12, '#b9c7d6', 'center');
+}
+
 export function drawFullTime(ctx, state, season, ui = {}) {
   ctx.fillStyle = 'rgba(6,10,16,0.74)';
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
@@ -283,18 +445,19 @@ export function drawFullTime(ctx, state, season, ui = {}) {
   });
 
   if (season) {
-    text(ctx, 'LEAGUE TABLE', 640, 392, 22, INK, 'center', 900);
+    text(ctx, 'LEAGUE TABLE', 240, 392, 22, INK, 'left', 900);
     const table = seasonTable(season);
     table.forEach((row, index) => {
       const y = 422 + index * 17;
       const mine = row.clubIndex === season.playerClub;
       if (mine) {
         ctx.fillStyle = 'rgba(255,217,77,0.16)';
-        ctx.fillRect(430, y - 14, 420, 19);
+        ctx.fillRect(230, y - 14, 410, 19);
       }
-      text(ctx, `${index + 1}. ${row.club.short}  P${row.p} W${row.w} D${row.d} L${row.l} GD${row.gd >= 0 ? '+' : ''}${row.gd} Pts ${row.pts}`, 640, y, 16, mine ? GOLD : '#dbe7f2', 'center', mine ? 800 : 600);
+      text(ctx, `${index + 1}. ${row.club.short}  P${row.p} W${row.w} D${row.d} L${row.l} GD${row.gd >= 0 ? '+' : ''}${row.gd} Pts ${row.pts}`, 240, y, 16, mine ? GOLD : '#dbe7f2', 'left', mine ? 800 : 600);
     });
   }
+  drawShotChart(ctx, state);
 
   for (const button of fulltimeButtons(season)) {
     plate(ctx, button.x, button.y, button.w, button.h, button.id === 'next' ? '#14532d' : PLATE);

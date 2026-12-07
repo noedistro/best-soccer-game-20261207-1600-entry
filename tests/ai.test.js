@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DIFFICULTY, KEEPER, PITCH } from '../game/src/config.js';
-import { PRESS_TRIGGER, anchorFor, formationAnchors, keeperReactionDelay, keeperStep, keeperTarget, playerSpeed, pressersFor } from '../game/src/ai.js';
+import { PRESS_TRIGGER, anchorFor, decidePlayer, formationAnchors, keeperReactionDelay, keeperStep, keeperTarget, playerSpeed, pressTrapFor, pressersFor } from '../game/src/ai.js';
 import { createMatch, stepMatch } from '../game/src/match.js';
 
 test('formations field a keeper plus ten outfield anchors in bounds', () => {
@@ -73,7 +73,7 @@ test('AI never teleports: play-phase steps stay inside speed caps', () => {
   const previous = new Map();
   const snapshot = () => {
     for (const side of state.teams) {
-      for (const player of side.players) previous.set(player, { x: player.x, y: player.y });
+      for (const player of side.players) previous.set(player, { x: player.x, y: player.y, stamina: player.stamina });
     }
   };
   snapshot();
@@ -87,7 +87,7 @@ test('AI never teleports: play-phase steps stay inside speed caps', () => {
         for (const player of side.players) {
           const before = previous.get(player);
           const moved = Math.hypot(player.x - before.x, player.y - before.y);
-          const cap = (player.role === 'GK' ? KEEPER.maxSpeed : playerSpeed(player, true)) / 60 + 0.6;
+          const cap = (player.role === 'GK' ? KEEPER.maxSpeed : playerSpeed({ pace: player.pace, stamina: before.stamina }, true)) / 60 + 0.6;
           assert.ok(moved <= cap, `${player.name} moved ${moved.toFixed(2)} over cap ${cap.toFixed(2)} at tick ${tick}`);
           checked += 1;
         }
@@ -97,6 +97,56 @@ test('AI never teleports: play-phase steps stay inside speed caps', () => {
     if (state.phase === 'fulltime') break;
   }
   assert.ok(checked > 50000, `checked ${checked} player-steps`);
+});
+
+test('a wide carrier with room holds the lane and only cuts inside in the final third', () => {
+  const state = createMatch({ seed: 2, homeIndex: 0, awayIndex: 1, pitchIndex: 0, difficultyIndex: 1 });
+  const carrier = state.teams[0].players[8];
+  carrier.x = 600;
+  carrier.y = PITCH.centreY + 180;
+  carrier.decideTick = 100000;
+  state.ball.owner = carrier;
+  state.ball.x = carrier.x;
+  state.ball.y = carrier.y;
+  for (const opponent of state.teams[1].players) {
+    opponent.x = 150;
+    opponent.y = 140;
+  }
+  const wide = decidePlayer(state, carrier);
+  assert.equal(wide.ty, carrier.y, 'wide lane held outside the final third');
+  carrier.x = 1000;
+  const finalThird = decidePlayer(state, carrier);
+  assert.ok(Math.abs(finalThird.ty - PITCH.centreY) <= 120, 'final-third carrier cuts toward the middle');
+  assert.notEqual(finalThird.ty, carrier.y);
+});
+
+test('trap role players run to their lane targets, the closer presses', () => {
+  const state = createMatch({ seed: 2, homeIndex: 0, awayIndex: 1, pitchIndex: 0, difficultyIndex: 1 });
+  const carrier = state.teams[0].players[8];
+  carrier.x = 900;
+  carrier.y = PITCH.centreY + 160;
+  carrier.decideTick = 100000;
+  state.ball.owner = carrier;
+  state.ball.x = carrier.x;
+  state.ball.y = carrier.y;
+  const pressers = [state.teams[1].players[4], state.teams[1].players[5], state.teams[1].players[6]];
+  pressers[0].x = carrier.x + 40; pressers[0].y = carrier.y - 30;
+  pressers[1].x = carrier.x - 70; pressers[1].y = carrier.y + 20;
+  pressers[2].x = carrier.x + 10; pressers[2].y = carrier.y - 120;
+  for (const player of state.teams[1].players) {
+    if (!pressers.includes(player) && player.role !== 'GK') {
+      player.x = 200;
+      player.y = 150;
+    }
+  }
+  const trap = pressTrapFor(state, 1);
+  assert.ok(trap, 'trap armed');
+  const closerIntent = decidePlayer(state, trap.closer);
+  assert.equal(closerIntent.action, 'press');
+  assert.equal(closerIntent.tx, trap.targets.closer.x);
+  const coverIntent = decidePlayer(state, trap.cover);
+  assert.equal(coverIntent.action, null, 'cover guards the lane without lunging');
+  assert.equal(coverIntent.ty, trap.targets.cover.y);
 });
 
 test('keeper step is capped and never overshoots the target', () => {

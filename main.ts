@@ -1,4 +1,4 @@
-// Tideline Derby hand-in (Node 22, standard library only): copies game/ and screenshots/ beside
+// Tideline Derby v2 hand-in (Node 22, standard library only): copies game/ and screenshots/ beside
 // this file into the output directory and writes dossier.json with the vendored make.fun library.
 // The output directory is only ever created and filled, never removed: in the grader it is a
 // mounted volume, so removing it would fail the run. Outside the grader MAKEFUN_OUTPUT_DIR
@@ -15,6 +15,7 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
 mkdirSync(out, { recursive: true });
+// v2 keeps the hand-in mount-safe: create and overwrite only, the output directory itself is never removed.
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
 if (existsSync(join(here, 'screenshots'))) {

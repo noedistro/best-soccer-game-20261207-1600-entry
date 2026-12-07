@@ -1,5 +1,5 @@
 // The 12 named moves and the Shape meter: shaping a move is detected, named and rewarded.
-import { PITCH, SHAPE, clamp } from './config.js';
+import { PITCH, SHAPE, TRIANGLE, clamp, dist } from './config.js';
 
 export const MOVES = [
   { id: 'tide-switch', name: 'Tide Switch', desc: 'Switch play flank to flank in three passes or fewer' },
@@ -121,7 +121,7 @@ export function detectMoves(tracker, event) {
     if (event.afterCrossTicks !== null && event.afterCrossTicks !== undefined && event.afterCrossTicks <= HEADER_TICKS && event.z >= 12) {
       fire('pierhead-header');
     }
-    if (event.rising && event.z >= 8) fire('last-light-lob');
+    if (event.rising && (event.beatenBy === 'height' || event.beatenBy === 'reach')) fire('last-light-lob');
     const kickoffTick = event.kickoffTick ?? tracker.kickoffTick;
     if (event.tick - kickoffTick <= SURGE_TICKS) fire('full-tide-surge');
     return completed;
@@ -173,6 +173,58 @@ export function detectMoves(tracker, event) {
   }
 
   return completed;
+}
+
+function triangleArea(a, b, c) {
+  return Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2;
+}
+
+function validTriangle(a, b, c) {
+  const sides = [dist(a.x, a.y, b.x, b.y), dist(b.x, b.y, c.x, c.y), dist(a.x, a.y, c.x, c.y)];
+  if (sides.some((side) => side < TRIANGLE.minSide || side > TRIANGLE.maxSide)) return null;
+  const area = triangleArea(a, b, c);
+  if (area < TRIANGLE.minArea) return null;
+  return { players: [a, b, c], area };
+}
+
+export function triangleFor(state, team) {
+  const ball = state.ball;
+  const mates = state.teams[team].players.filter((player) => player.role !== 'GK');
+  let best = null;
+  const consider = (a, b, c) => {
+    const candidate = validTriangle(a, b, c);
+    if (candidate && (!best || candidate.area < best.area)) best = candidate;
+  };
+  if (!ball.owner && ball.passFrom && ball.passTarget && ball.passFrom.team === team && ball.passTarget.team === team) {
+    for (const third of mates) {
+      if (third === ball.passFrom || third === ball.passTarget) continue;
+      consider(ball.passFrom, ball.passTarget, third);
+    }
+    return best;
+  }
+  if (ball.owner && ball.owner.team === team) {
+    for (const second of mates) {
+      if (second === ball.owner) continue;
+      for (const third of mates) {
+        if (third === ball.owner || third === second) continue;
+        consider(ball.owner, second, third);
+      }
+    }
+    return best;
+  }
+  return null;
+}
+
+export function chainMatchesTriangle(tracker, triangle) {
+  if (!triangle || tracker.chain.length < 2) return false;
+  const lastPasses = tracker.chain.slice(-3);
+  const chainPlayers = new Set();
+  for (const item of lastPasses) {
+    chainPlayers.add(item.from);
+    chainPlayers.add(item.to);
+  }
+  if (chainPlayers.size !== 3) return false;
+  return triangle.players.every((player) => chainPlayers.has(player.index));
 }
 
 export function moveById(id) {

@@ -46,6 +46,27 @@ function jpegSize(buffer) {
   throw new Error('no jpeg frame found');
 }
 
+test('game source stays inside the 150KB dossier budget with no truncation', () => {
+  const out = mkdtempSync(join(tmpdir(), 'tideline-budget-'));
+  runMain(out);
+  let sourceBytes = 0;
+  const walk = (dir, prefix) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== 'vendor') walk(path, rel);
+      } else if (/\.(html|js|mjs|css|json)$/.test(entry.name) && !entry.name.includes('.min.')) {
+        sourceBytes += statSync(path).size;
+      }
+    }
+  };
+  walk(join(out, 'game'), '');
+  assert.ok(sourceBytes <= 150 * 1024, `game source ${sourceBytes} bytes`);
+  const dossierText = readFileSync(join(out, 'dossier.json'), 'utf8');
+  assert.ok(!/left out/i.test(dossierText), 'dossier carries no truncation line');
+});
+
 test('two main.ts runs write byte-identical dossiers inside every cap', () => {
   const out1 = mkdtempSync(join(tmpdir(), 'tideline-out1-'));
   const out2 = mkdtempSync(join(tmpdir(), 'tideline-out2-'));

@@ -1,7 +1,9 @@
 // Pitch rendering: marked areas, chunky kits, the ball at speed and floodlit crowd strips.
-import { PITCH, VIEW } from './config.js';
+import { KEEPER, PITCH, TRAP, VIEW } from './config.js';
 import { shadowOffset } from './ball.js';
 import { drawCrowd } from './crowd.js';
+import { keeperDiveState, pressTrapFor } from './ai.js';
+import { chainMatchesTriangle, triangleFor } from './moves.js';
 
 export const SCREEN = {
   PROGRAMME: 'programme',
@@ -27,9 +29,14 @@ export function drawScene(ctx, state, ui = {}) {
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   drawPitchMarkings(ctx, state.pitch);
   drawCrowd(ctx, state);
+  const trap = pressTrapFor(state, 0) ?? pressTrapFor(state, 1);
+  const triangle = activeTriangle(state);
+  drawTrapWedge(ctx, trap);
+  drawTriangleLines(ctx, triangle);
   drawAimLine(ctx, state, ui);
   const ordered = [...state.teams[0].players, ...state.teams[1].players].sort((a, b) => a.y - b.y);
-  for (const player of ordered) drawPlayer(ctx, state, player);
+  for (const player of ordered) drawPlayer(ctx, state, player, trap);
+  drawGloveMarkers(ctx, state);
   drawBall(ctx, state.ball);
   drawRestartMarker(ctx, state);
   drawFloodlights(ctx);
@@ -159,7 +166,87 @@ export function drawKitSwatch(ctx, club, x, y, w, h, keeper = false) {
   ctx.stroke();
 }
 
-function drawPlayer(ctx, state, player) {
+export function activeTriangle(state) {
+  const ball = state.ball;
+  const team = ball.passFrom?.team ?? ball.owner?.team;
+  if (team === undefined || team === null) return null;
+  const triangle = triangleFor(state, team);
+  if (!triangle || !chainMatchesTriangle(state.tracker, triangle)) return null;
+  return triangle;
+}
+
+function drawTrapWedge(ctx, trap) {
+  if (!trap) return;
+  const carrier = trap.carrier;
+  for (const role of ['closer', 'locker']) {
+    const presser = trap[role];
+    const dx = carrier.x - presser.x;
+    const dy = carrier.y - presser.y;
+    const length = Math.hypot(dx, dy) || 1;
+    const px = (-dy / length) * 30;
+    const py = (dx / length) * 30;
+    ctx.fillStyle = 'rgba(255,93,93,0.16)';
+    ctx.beginPath();
+    ctx.moveTo(presser.x, presser.y);
+    ctx.lineTo(carrier.x + px, carrier.y + py);
+    ctx.lineTo(carrier.x - px, carrier.y - py);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,93,93,0.55)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+}
+
+function drawTriangleLines(ctx, triangle) {
+  if (!triangle) return;
+  const [a, b, c] = triangle.players;
+  ctx.strokeStyle = 'rgba(255,217,77,0.9)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(a.x, a.y);
+  ctx.lineTo(b.x, b.y);
+  ctx.lineTo(c.x, c.y);
+  ctx.closePath();
+  ctx.stroke();
+  for (const player of triangle.players) {
+    ctx.strokeStyle = 'rgba(255,217,77,0.95)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(player.x, player.y, 20, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+function drawGloveMarkers(ctx, state) {
+  for (const team of [0, 1]) {
+    const dive = keeperDiveState(state, team);
+    if (dive !== 'diving' && dive !== 'beaten') continue;
+    const keeper = state.teams[team].players[0];
+    const ball = state.ball;
+    const dx = ball.x - keeper.x;
+    const dy = ball.y - keeper.y;
+    const distance = Math.hypot(dx, dy) || 1;
+    const reach = Math.min(distance, KEEPER.diveReach);
+    const gx = keeper.x + (dx / distance) * reach;
+    const gy = keeper.y + (dy / distance) * reach;
+    ctx.strokeStyle = '#ffd94d';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(keeper.x, keeper.y);
+    ctx.lineTo(gx, gy);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(gx, gy, 9, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#ffd94d';
+    ctx.beginPath();
+    ctx.arc(gx, gy, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawPlayer(ctx, state, player, trap = null) {
   const club = state.teams[player.team].club;
   const controlled = player.team === 0 && player.index === state.controlled;
   ctx.fillStyle = 'rgba(8,14,10,0.35)';
@@ -178,18 +265,19 @@ function drawPlayer(ctx, state, player) {
     ctx.ellipse(player.x, player.y + 15, 24, 10, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
-  const diving = player.role === 'GK' && state.phase === 'goal' && state.lastGoal && state.lastGoal.team !== player.team;
-  if (diving) {
-    const towardBall = Math.sign(state.ball.y - player.y) || 1;
-    const reachX = player.x + (player.team === 0 ? -14 : 14);
+  const diveState = player.role === 'GK' ? keeperDiveState(state, player.team) : 'idle';
+  if (diveState === 'diving' || diveState === 'beaten') {
+    const ball = state.ball;
+    const angle = Math.atan2(ball.y - player.y, ball.x - player.x);
+    const stretch = 16 + Math.min(1, (player.speedNow ?? 0) / KEEPER.maxSpeed) * 20;
     ctx.save();
-    ctx.translate(reachX, player.y + towardBall * 8);
-    ctx.rotate(towardBall * 0.5);
-    drawKitSwatch(ctx, club, -24, -10, 48, 22, true);
+    ctx.translate(player.x, player.y);
+    ctx.rotate(angle);
+    drawKitSwatch(ctx, club, -stretch, -10, stretch * 2, 22, true);
     ctx.restore();
     ctx.fillStyle = SKIN_TONES[player.index % SKIN_TONES.length];
     ctx.beginPath();
-    ctx.arc(reachX + (player.team === 0 ? -24 : 24), player.y + towardBall * 16, 6.5, 0, Math.PI * 2);
+    ctx.arc(player.x + Math.cos(angle) * (stretch + 6), player.y + Math.sin(angle) * (stretch + 6), 6.5, 0, Math.PI * 2);
     ctx.fill();
     return;
   }
@@ -208,6 +296,12 @@ function drawPlayer(ctx, state, player) {
   ctx.beginPath();
   ctx.arc(tickX, tickY, 2.6, 0, Math.PI * 2);
   ctx.fill();
+  if (trap && TRAP.roles.some((role) => trap[role] === player)) {
+    ctx.fillStyle = 'rgba(10,18,28,0.8)';
+    ctx.fillRect(player.x - 16, player.y + 22, 32, 5);
+    ctx.fillStyle = player.stamina < 25 ? '#ff5d5d' : '#ffb84d';
+    ctx.fillRect(player.x - 16, player.y + 22, 32 * (player.stamina / 100), 5);
+  }
   if (controlled) {
     ctx.font = '700 16px system-ui, sans-serif';
     ctx.textAlign = 'center';
@@ -268,15 +362,29 @@ export function drawBall(ctx, ball) {
   ctx.beginPath();
   ctx.ellipse(ball.x + offset * 0.5, ball.y + 7 + offset * 0.35, 9, 3.5, 0, 0, Math.PI * 2);
   ctx.fill();
-  ball.trail.forEach((point, index) => {
-    ctx.fillStyle = `rgba(255,255,255,${0.16 + index * 0.13})`;
-    ctx.strokeStyle = 'rgba(20,24,31,0.35)';
+  ball.arcTrail.forEach((point, index) => {
+    const fade = 0.25 + (index / Math.max(1, ball.arcTrail.length)) * 0.55;
+    ctx.fillStyle = `rgba(8,14,10,${fade * 0.45})`;
+    ctx.beginPath();
+    ctx.ellipse(point.x, point.y + 7, 6, 2.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = `rgba(255,255,255,${fade})`;
+    ctx.strokeStyle = 'rgba(20,24,31,0.4)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(point.x, point.y - ball.z * 0.55, 5 + index * 1.2, 0, Math.PI * 2);
+    ctx.arc(point.x, point.y - point.z * 0.55, 4 + point.z * 0.1, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   });
+  if (ball.shot && ball.shot.apexPx >= 20 && ball.arcTrail.length > 0) {
+    let apexPoint = ball.arcTrail[0];
+    for (const point of ball.arcTrail) if (point.z > apexPoint.z) apexPoint = point;
+    ctx.strokeStyle = '#ffd94d';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(apexPoint.x, apexPoint.y - apexPoint.z * 0.55, 12, 0, Math.PI * 2);
+    ctx.stroke();
+  }
   const radius = 9 + ball.z * 0.14;
   const cy = ball.y - ball.z * 0.55;
   ctx.fillStyle = '#ffffff';

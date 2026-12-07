@@ -87,6 +87,29 @@ test('rising shot height rises then falls, shadow follows height', () => {
   assert.equal(ball.z, 0, 'ball lands');
 });
 
+test('arcTrail keeps at most 24 points with historical heights and clears under an owner', () => {
+  const ball = createBall();
+  ball.x = 300; ball.y = 360;
+  launchBall(ball, 500, 0, 300);
+  let apexTick = -1;
+  let peak = 0;
+  for (let i = 0; i < 120; i += 1) {
+    stepBall(ball, STEP, dry);
+    assert.ok(ball.arcTrail.length <= 24, `trail length ${ball.arcTrail.length}`);
+    if (ball.z > peak) {
+      peak = ball.z;
+      apexTick = i;
+    }
+  }
+  assert.ok(ball.arcTrail.every((point) => Number.isFinite(point.z)), 'every point carries its own z');
+  const heights = ball.arcTrail.map((point) => point.z);
+  assert.ok(Math.max(...heights) <= peak + 1e-9, 'trail heights are historical, not the running z');
+  ball.owner = { x: ball.x, y: ball.y };
+  stepBall(ball, STEP, dry);
+  assert.equal(ball.arcTrail.length, 0, 'an owned ball leaves no trail');
+  assert.ok(apexTick > 0, 'the arc rose before it fell');
+});
+
 test('velocity cap holds at extreme launch power', () => {
   const ball = createBall();
   launchBall(ball, 5000, 5000, 0);

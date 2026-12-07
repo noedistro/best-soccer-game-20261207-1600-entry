@@ -1,23 +1,33 @@
 // Screenshot staging: autopilot plays the real simulation to each frame, scores are never written.
 import { ballSpeed } from './ball.js';
-import { PITCH } from './config.js';
+import { ONE_TOUCH_MAX_HOLD, PITCH } from './config.js';
+import { pressTrapFor } from './ai.js';
+import { chainMatchesTriangle, triangleFor } from './moves.js';
+import { stepCrowdZones, zoneEruption } from './crowd.js';
 import { CLUBS } from './clubs.js';
 import { PITCHES } from './pitches.js';
 import { createMatch, minuteOf, stepMatch } from './match.js';
 import { createSeason, nextFixture, playRound, recordResult, seasonTable, simulateMatch } from './league.js';
 import { SCREEN } from './render.js';
 
-function coverScore(state) {
+export function coverScore(state) {
   const ball = state.ball;
   if (state.phase !== 'play' || ball.owner || !ball.passTarget || !ball.passFrom) return -1;
+  if (ball.passFrom.team !== 0) return -1;
   if (ballSpeed(ball) < 220) return -1;
-  const shape = state.shape[ball.passFrom.team].value;
+  const triangle = triangleFor(state, 0);
+  if (!triangle) return -1;
+  if (!triangle.players.includes(ball.passFrom) || !triangle.players.includes(ball.passTarget)) return -1;
+  if (!chainMatchesTriangle(state.tracker, triangle)) return -1;
+  if (!pressTrapFor(state, 1)) return -1;
+  if (!ball.passMeta || ball.passMeta.holdSeconds > ONE_TOUCH_MAX_HOLD) return -1;
+  const shape = state.shape[0].value;
   const bannerLive = Boolean(state.banner && state.banner.untilTick > state.tick);
-  if (shape < 3 || !bannerLive || ball.passFrom.team !== 0) return -1;
+  if (shape < 4 || !bannerLive) return -1;
   const minute = minuteOf(state);
-  if (minute < 50 || minute > 80) return -1;
+  if (minute < 55 || minute > 75) return -1;
   const [home, away] = state.score;
-  if (home + away < 1) return -1;
+  if (home + away < 2 || home + away > 5) return -1;
   let nearest = Infinity;
   for (const side of state.teams) {
     for (const player of side.players) {
@@ -30,10 +40,11 @@ function coverScore(state) {
   if (ball.x < 180 || ball.x > 1100 || ball.y < 150 || ball.y > 570) return -1;
   let score = shape * 10 + nearest;
   if (home === 2 && away === 1) score += 60;
-  else if (home + away >= 2 && home + away <= 5) score += 35;
-  else score += 12;
+  else score += 35;
   if (minute >= 58 && minute <= 74) score += 25;
+  if (state.banner.moveId === 'brinepool-triangle') score += 40;
   if (ball.passTarget.x > ball.x) score += 15;
+  if (ball.x >= 520) score += 25;
   if (ball.z >= 8) score += 10;
   return score;
 }
@@ -66,23 +77,32 @@ function stageCover(seed) {
       minute: minuteOf(state),
       midPass: state.ball.owner === null && Boolean(state.ball.passTarget),
       banner: Boolean(state.banner && state.banner.untilTick > state.tick),
+      bannerMove: state.banner?.moveId ?? null,
       shape: state.ball.passFrom ? state.shape[state.ball.passFrom.team].value : 0,
+      triangle: Boolean(triangleFor(state, 0) && chainMatchesTriangle(state.tracker, triangleFor(state, 0))),
+      trap: Boolean(pressTrapFor(state, 1)),
+      oneTouch: Boolean(state.ball.passMeta && state.ball.passMeta.holdSeconds <= ONE_TOUCH_MAX_HOLD),
       tickScore: bestScore,
     },
   };
 }
 
-function goalScore(state) {
+export function goalScore(state) {
   const goal = state.lastGoal;
-  if (!goal || !goal.rising) return -1;
+  if (!goal || goal.team !== 0) return -1;
+  if (goal.beatenBy !== 'height' && goal.beatenBy !== 'reach') return -1;
   const ball = state.ball;
-  if (ball.z < 28) return -1;
+  if (ball.z < 34) return -1;
+  if ((goal.fromX ?? 0) < 880) return -1;
   const toTopPost = Math.abs(ball.y - PITCH.mouthY0);
   const toBottomPost = Math.abs(ball.y - PITCH.mouthY1);
   const cornerGap = Math.min(toTopPost, toBottomPost);
-  if (cornerGap > 34) return -1;
-  let score = ball.z * 2 - cornerGap;
-  if (goal.team === 0) score += 60;
+  if (cornerGap > 30) return -1;
+  const atCapture = { ...state, tick: goal.tick + 6 };
+  stepCrowdZones(atCapture);
+  if (zoneEruption(atCapture, 'lantern-end') < 0.8) return -1;
+  if (zoneEruption(atCapture, 'harbour-end') > 0.2) return -1;
+  let score = ball.z * 2 - cornerGap + (goal.apexPx ?? 0);
   if (state.score[0] + state.score[1] <= 5) score += 20;
   if (goal.minute >= 15 && goal.minute <= 85) score += 10;
   return score;
@@ -96,7 +116,7 @@ function stageGoal(seed) {
   while (probe.phase !== 'fulltime') {
     stepMatch(probe, null);
     if (probe.phase === 'goal' && probe.lastGoal && probe.lastGoal.tick === probe.tick) {
-      if (fallbackTick < 0) fallbackTick = probe.lastGoal.tick + 6;
+      if (fallbackTick < 0 && probe.lastGoal.rising) fallbackTick = probe.lastGoal.tick + 6;
       const score = goalScore(probe);
       if (score > bestScore) {
         bestScore = score;
@@ -112,6 +132,12 @@ function stageGoal(seed) {
     season: null,
     report: {
       rising: Boolean(state.lastGoal?.rising),
+      arc: bestScore >= 0,
+      beatenBy: state.lastGoal?.beatenBy ?? null,
+      apexPx: state.lastGoal?.apexPx ?? 0,
+      fromX: state.lastGoal?.fromX ?? null,
+      lantern: zoneEruption(state, 'lantern-end'),
+      harbour: zoneEruption(state, 'harbour-end'),
       scorer: state.lastGoal?.scorerName ?? null,
       scoreLine: `${state.score[0]}-${state.score[1]}`,
     },
@@ -173,6 +199,7 @@ function stageFulltime(seed) {
       scoreLine: `${state.score[0]}-${state.score[1]}`,
       margin: Math.abs(state.score[0] - state.score[1]),
       distinctMoves: Object.keys(state.stats[0].moves).length,
+      shotLog: state.stats[0].shotLog.length + state.stats[1].shotLog.length,
     },
   };
 }

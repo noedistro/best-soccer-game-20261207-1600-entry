@@ -1,5 +1,5 @@
 // Ball physics: travel, friction, rising shots, posts, goals and out-of-bounds calls.
-import { BALL, PITCH } from './config.js';
+import { ARC, BALL, PITCH } from './config.js';
 
 export const BALL_EVENT = {
   GOAL_LEFT: 1,
@@ -17,7 +17,7 @@ export function createBall() {
     owner: null, passTarget: null, passFrom: null,
     lastTouchTeam: 0, lastTouchPlayer: null,
     shot: null, curlAccel: 0, looseTicks: 0,
-    trail: [],
+    arcTrail: [],
   };
 }
 
@@ -58,7 +58,7 @@ function postPoints() {
 export function stepBall(ball, dt, pitch) {
   let events = 0;
   if (ball.owner) {
-    ball.trail.length = 0;
+    ball.arcTrail.length = 0;
     return events;
   }
   ball.looseTicks += 1;
@@ -93,8 +93,8 @@ export function stepBall(ball, dt, pitch) {
   ball.x += ball.vx * dt;
   ball.y += ball.vy * dt;
 
-  ball.trail.push({ x: ball.x, y: ball.y });
-  if (ball.trail.length > 4) ball.trail.shift();
+  ball.arcTrail.push({ x: ball.x, y: ball.y, z: ball.z });
+  if (ball.arcTrail.length > ARC.arcTrailMax) ball.arcTrail.shift();
 
   for (const post of postPoints()) {
     const dx = ball.x - post.x;

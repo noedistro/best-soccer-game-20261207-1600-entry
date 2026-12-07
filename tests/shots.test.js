@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { ballSpeed } from '../game/src/ball.js';
-import { PITCH } from '../game/src/config.js';
+import { ONE_TOUCH_MAX_HOLD, PITCH } from '../game/src/config.js';
+import { pressTrapFor } from '../game/src/ai.js';
+import { chainMatchesTriangle, triangleFor } from '../game/src/moves.js';
+import { zoneEruption } from '../game/src/crowd.js';
 import { minuteOf } from '../game/src/match.js';
 import { SCREEN } from '../game/src/render.js';
 import { stageShot } from '../game/src/shots.js';
@@ -35,11 +38,18 @@ test('cover stages an honest mid-pass attack with banner and Shape', () => {
   assert.ok(state.ball.passTarget, 'a receiver is ringed by the pass');
   assert.ok(ballSpeed(state.ball) > 200, `pass travels at ${ballSpeed(state.ball).toFixed(0)}`);
   assert.ok(state.banner && state.banner.untilTick > state.tick, 'move banner is live');
-  assert.ok(state.shape[state.ball.passFrom.team].value >= 3, 'Shape is built');
+  assert.ok(state.shape[state.ball.passFrom.team].value >= 4, 'Shape is built to at least 4');
+  const triangle = triangleFor(state, 0);
+  assert.ok(triangle, 'Tideline Triangle geometry is active');
+  assert.ok(triangle.players.includes(state.ball.passFrom) && triangle.players.includes(state.ball.passTarget), 'the pass runs along a triangle side');
+  assert.ok(chainMatchesTriangle(state.tracker, triangle), 'the pass chain names the same three players');
+  assert.ok(pressTrapFor(state, 1), 'the Quay Trap is live on the capture tick');
+  assert.ok(state.ball.passMeta.holdSeconds <= ONE_TOUCH_MAX_HOLD, 'the pass is one-touch');
   assert.equal(state.scorers.length, state.score[0] + state.score[1], 'score comes from goal events only');
-  assert.ok(state.score[0] + state.score[1] >= 1, 'the match has a scoreline');
+  const total = state.score[0] + state.score[1];
+  assert.ok(total >= 2 && total <= 5, `cover scoreline ${state.score[0]}-${state.score[1]}`);
   const minute = minuteOf(state);
-  assert.ok(minute >= 45 && minute <= 82, `cover minute ${minute}`);
+  assert.ok(minute >= 55 && minute <= 75, `cover minute ${minute}`);
 });
 
 test('goal stages the rising shot crossing the line with the scorer plate', () => {
@@ -49,10 +59,15 @@ test('goal stages the rising shot crossing the line with the scorer plate', () =
   assert.equal(state.phase, 'goal');
   assert.ok(state.lastGoal, 'a goal was scored by the simulation');
   assert.equal(state.lastGoal.rising, true, 'the shot rose over the keeper');
+  assert.ok(['height', 'reach'].includes(state.lastGoal.beatenBy), `keeper beaten by ${state.lastGoal.beatenBy}`);
+  assert.ok(state.ball.z >= 34, `ball crossed high at z ${state.ball.z}`);
+  assert.ok(state.lastGoal.fromX >= 880, `arc launched from x ${state.lastGoal.fromX}`);
   assert.ok(state.ball.x >= PITCH.goalLineR || state.ball.x <= PITCH.goalLineL, 'ball is in the net');
   assert.ok(state.scorerPlate, 'scorer plate is live');
   assert.equal(state.scorerPlate.name, state.scorers[state.scorers.length - 1].name, 'plate names the real scorer');
-  assert.ok(state.crowdEruption > 0.4, 'crowd is erupting');
+  assert.equal(state.scorerPlate.beatenBy, state.lastGoal.beatenBy, 'plate phrase matches the computed cause');
+  assert.ok(zoneEruption(state, 'lantern-end') >= 0.8, 'Lantern End erupts');
+  assert.ok(zoneEruption(state, 'harbour-end') <= 0.2, 'Harbour End stays flat');
   assert.equal(state.scorers.length, state.score[0] + state.score[1]);
 });
 
@@ -79,6 +94,11 @@ test('full-time stages an ended match with a consistent ledger', () => {
   assert.equal(state.scorers.length, state.score[0] + state.score[1]);
   assert.ok(Math.abs(state.score[0] - state.score[1]) >= 1, 'a decisive scoreline');
   assert.ok(Object.keys(state.stats[0].moves).length >= 3, 'named moves were completed');
+  for (const team of [0, 1]) {
+    assert.equal(state.stats[team].shotLog.length, state.stats[team].shots, 'shot chart log matches the shots counter');
+    assert.equal(state.stats[team].shotLog.filter((s) => s.goal).length, state.score[team], 'goal rings match the score');
+  }
+  assert.ok(state.stats[0].shotLog.length + state.stats[1].shotLog.length > 0, 'the shot chart is not empty');
 });
 
 test('re-running a chosen seed reproduces scoreline, scorers and stats', () => {

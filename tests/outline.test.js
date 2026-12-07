@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
+import { SYSTEMS } from '../game/src/config.js';
 import { CLUBS } from '../game/src/clubs.js';
 import { FEATS } from '../game/src/feats.js';
 import { MOVES } from '../game/src/moves.js';
@@ -20,7 +21,7 @@ function stubCtx() {
     fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: 'left', textBaseline: 'alphabetic', globalAlpha: 1,
     fillRect() {}, strokeRect() {}, beginPath() {}, closePath() {}, moveTo() {}, lineTo() {},
     arc() {}, ellipse() {}, fill() {}, stroke() {}, save() {}, restore() {}, clip() {},
-    translate() {}, rotate() {}, scale() {}, setLineDash() {},
+    translate() {}, rotate() {}, scale() {}, setLineDash() {}, quadraticCurveTo() {},
     roundRect() {},
     createLinearGradient() { return { addColorStop() {} }; },
     createRadialGradient() { return { addColorStop() {} }; },
@@ -61,7 +62,8 @@ test('each source file leads with declarations that name its job', () => {
     'league.js': ['buildLeagueTable', 'createSeason'],
     'input.js': ['createInputState', 'bindInput'],
     'sound.js': ['createSound'],
-    'crowd.js': ['createCrowd', 'drawCrowd'],
+    'crowd.js': ['createCrowd', 'drawCrowd', 'CROWD_ZONES', 'stepCrowdZones'],
+    'arcshot.js': ['launchArcShot', 'apexOf', 'keeperBeaten', 'ballTelemetry'],
     'render.js': ['createRenderer', 'drawScene'],
     'hud.js': ['drawScoreboard', 'drawProgramme', 'drawFullTime'],
     'shots.js': ['stageShot'],
@@ -73,6 +75,17 @@ test('each source file leads with declarations that name its job', () => {
       assert.ok(exportLines.includes(keyword), `${file} exports ${keyword}`);
     }
   }
+});
+
+test('hud and render import the v2 system names from config instead of spelling them', () => {
+  for (const file of ['hud.js', 'render.js']) {
+    const source = readSource(file);
+    for (const name of Object.values(SYSTEMS)) {
+      assert.ok(!source.includes(name), `${file} must import "${name}" from config`);
+    }
+  }
+  const hud = readSource('hud.js');
+  assert.ok(hud.includes('SYSTEMS'), 'hud reads system names from config');
 });
 
 test('main.js imports in architecture order for the dossier outline', () => {
@@ -106,6 +119,8 @@ test('programme renders all eight clubs and full-time renders the result', () =>
   const programmeText = programmeCtx.texts.join(' | ');
   for (const club of CLUBS) assert.ok(programmeText.includes(club.name), `programme shows ${club.name}`);
   assert.ok(programmeText.includes('PLAY'), 'programme shows the play affordance');
+  assert.ok(programmeText.includes('HOW WE PLAY'), 'programme teaches the three systems');
+  for (const name of Object.values(SYSTEMS)) assert.ok(programmeText.includes(name), `programme names ${name}`);
 
   const state = createMatch({ seed: 3, homeIndex: 0, awayIndex: 1, pitchIndex: 0, difficultyIndex: 1 });
   let ticks = 0;
@@ -117,6 +132,7 @@ test('programme renders all eight clubs and full-time renders the result', () =>
   drawFullTime(fulltimeCtx, state, season, {});
   const fulltimeText = fulltimeCtx.texts.join(' | ');
   assert.ok(fulltimeText.includes('FULL TIME'));
+  assert.ok(fulltimeText.includes('SHOT CHART'), 'full-time shows the shot chart');
   assert.ok(fulltimeText.includes(`${state.score[0]}`), 'full-time shows the score');
   assert.ok(fulltimeText.includes('NEXT') || fulltimeText.includes('REMATCH'));
 });

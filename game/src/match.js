@@ -5,8 +5,10 @@ import { CLUBS, clubByIndex } from './clubs.js';
 import { pitchByIndex } from './pitches.js';
 import { createRandom } from './random.js';
 import { applyPressCost, canPress, shotSigmaFactor, stepStamina } from './stamina.js';
-import { addShape, createMoveTracker, createShape, curlFor, detectMoves, shotSigmaDeg, turnoverShape } from './moves.js';
-import { decidePlayer, formationAnchors, keeperReactionDelay, keeperStep, playerSpeed } from './ai.js';
+import { addShape, createMoveTracker, createShape, detectMoves, shotSigmaDeg, triangleFor, turnoverShape } from './moves.js';
+import { decidePlayer, formationAnchors, keeperReactionDelay, keeperStep, playerSpeed, pressTrapFor } from './ai.js';
+import { keeperBeaten, launchArcShot } from './arcshot.js';
+import { createCrowdZones, stepCrowdZones } from './crowd.js';
 
 export const MATCH_JOB = 'kickoffs, passes, shots, presses, restarts, stats and the 90-second clock';
 
@@ -31,7 +33,10 @@ export function createMatch(opts = {}) {
     banner: null,
     scorerPlate: null,
     lastGoal: null,
-    crowdEruption: 0,
+    crowdZones: createCrowdZones(),
+    lastPostTick: null,
+    lastPostSide: null,
+    lastTrapWin: null,
     kickoffTick: 0,
     holderSinceTick: 0,
     lastTouchTeam: 0,
@@ -75,7 +80,7 @@ export function createMatch(opts = {}) {
   state.ball = {
     x: PITCH.centreX, y: PITCH.centreY, vx: 0, vy: 0, z: 0, vz: 0,
     owner: null, passTarget: null, passFrom: null, passMeta: null,
-    lastTouchTeam: 0, lastTouchPlayer: null, shot: null, curlAccel: 0, looseTicks: 0, trail: [],
+    lastTouchTeam: 0, lastTouchPlayer: null, shot: null, curlAccel: 0, looseTicks: 0, arcTrail: [], passAim: null,
   };
   placeKickoff(state, 0);
   return state;
@@ -102,7 +107,7 @@ export function possessionPercents(state) {
 }
 
 function freshStats() {
-  return { shots: 0, onTarget: 0, passes: 0, passesDone: 0, tackles: 0, fouls: 0, moves: {}, movesCount: 0, possessionTicks: 0 };
+  return { shots: 0, onTarget: 0, passes: 0, passesDone: 0, tackles: 0, fouls: 0, trapWins: 0, shotLog: [], moves: {}, movesCount: 0, possessionTicks: 0 };
 }
 
 function logEvent(state, text) {
@@ -133,6 +138,7 @@ export function placeKickoff(state, team) {
   ball.passMeta = null;
   ball.shot = null;
   ball.curlAccel = 0;
+  ball.arcTrail.length = 0;
   ball.lastTouchTeam = team;
   ball.lastTouchPlayer = taker;
   state.lastTouchTeam = team;
@@ -158,6 +164,7 @@ function applyMoves(state, team, moveIds) {
 function gainControl(state, player, how) {
   const ball = state.ball;
   const previousTeam = ball.lastTouchTeam;
+  const trapWin = how === 'press' && pressTrapFor(state, player.team) !== null;
   ball.owner = player;
   ball.vx = 0; ball.vy = 0; ball.z = 0; ball.vz = 0;
   ball.curlAccel = 0;
@@ -178,6 +185,11 @@ function gainControl(state, player, how) {
     applyMoves(state, player.team, moves);
     logEvent(state, `regain team${player.team} ${how}`);
   }
+  if (trapWin) {
+    state.stats[player.team].trapWins += 1;
+    state.lastTrapWin = { team: player.team, tick: state.tick };
+    logEvent(state, `trap-win team${player.team}`);
+  }
 }
 
 export function executePass(state, passer, target, opts = {}) {
@@ -187,7 +199,10 @@ export function executePass(state, passer, target, opts = {}) {
   const targetX = opts.through ? target.x + dir * 72 : target.x;
   const targetY = target.y;
   const distance = dist(passer.x, passer.y, targetX, targetY);
-  const speed = clamp(360 + distance * 0.62, 400, 660);
+  const baseSpeed = clamp(360 + distance * 0.62, PASS.minSpeed, PASS.maxSpeed);
+  const triangle = triangleFor(state, passer.team);
+  const inTriangle = Boolean(triangle && triangle.players.includes(passer) && triangle.players.includes(target));
+  const speed = inTriangle ? clamp(baseSpeed * PASS.triangleSpeedScale, PASS.minSpeed, PASS.triangleSpeedCap) : baseSpeed;
   const flightTime = distance / speed;
   const leadX = targetX + (target.vx ?? 0) * flightTime * PASS.leadFactor;
   const leadY = targetY + (target.vy ?? 0) * flightTime * PASS.leadFactor;
@@ -212,6 +227,7 @@ export function executePass(state, passer, target, opts = {}) {
     intoBox,
     holdSeconds: (state.tick - state.holderSinceTick) / 60,
     speed,
+    inTriangle,
     through: Boolean(opts.through),
   };
   ball.shot = null;
@@ -230,23 +246,26 @@ export function executeShot(state, shooter, charge, aimX, aimY) {
   const sigma = (shotSigmaDeg(state.shape[shooter.team].value) * Math.PI) / 180 * shotSigmaFactor(shooter.stamina);
   const angle = baseAngle + state.rng.gauss() * sigma;
   const speed = SHOT.minSpeed + power * SHOT.chargeSpeed;
-  const vz = power * SHOT.maxLift;
   ball.x = shooter.x + Math.cos(baseAngle) * 13;
   ball.y = shooter.y + Math.sin(baseAngle) * 13;
-  launchBall(ball, Math.cos(angle) * speed, Math.sin(angle) * speed, vz);
+  launchBall(ball, Math.cos(angle) * speed, Math.sin(angle) * speed, 0);
+  const arc = launchArcShot(ball, power, state.shape[shooter.team].value, clamp((aimY - shooter.y) / 200, -1, 1));
   const afterCrossTicks = state.crossInfo && state.crossInfo.team === shooter.team ? state.tick - state.crossInfo.tick : null;
   ball.shot = {
     team: shooter.team,
     shooter,
-    rising: vz >= SHOT.risingLift,
+    rising: arc.vz >= SHOT.risingLift,
     tick: state.tick,
     onTargetCounted: false,
     afterCrossTicks,
     zAtShot: ball.z,
+    apexPx: arc.apexPx,
+    powerPct: arc.powerPct,
+    fromX: ball.x,
+    fromY: ball.y,
   };
   ball.passTarget = null;
   ball.passMeta = null;
-  ball.curlAccel = curlFor(state.shape[shooter.team].value, clamp((aimY - shooter.y) / 200, -1, 1));
   state.stats[shooter.team].shots += 1;
   const defending = 1 - shooter.team;
   state.keeperReactTick[defending] = state.tick + Math.round(keeperReactionDelay(speed, state.difficulty) * 60);
@@ -264,24 +283,47 @@ function countOnTarget(state, shot) {
   }
 }
 
+function resolveShot(state, outcome) {
+  const shot = state.ball.shot;
+  if (!shot) return;
+  const onTarget = outcome === 'goal' || outcome === 'save' || shot.onTargetCounted;
+  state.stats[shot.team].shotLog.push({ x: shot.fromX, y: shot.fromY, onTarget, goal: outcome === 'goal' });
+}
+
 function registerGoal(state, team) {
   const ball = state.ball;
   const shot = ball.shot;
   const scorer = shot?.shooter ?? ball.lastTouchPlayer ?? state.teams[team].players[10];
   state.score[team] += 1;
   countOnTarget(state, shot);
+  if (shot) {
+    resolveShot(state, 'goal');
+  } else {
+    state.stats[team].shots += 1;
+    state.stats[team].onTarget += 1;
+    state.stats[team].shotLog.push({ x: ball.x, y: ball.y, onTarget: true, goal: true });
+  }
+  const keeper = state.teams[1 - team].players[0];
+  const beatenInfo = keeperBeaten(ball, keeper, state.tick, state.keeperReactTick[1 - team] ?? 0);
   const minute = minuteOf(state);
   state.scorers.push({ name: scorer.name, team, minute });
   const moves = detectMoves(state.tracker, {
     type: 'goal', team, tick: state.tick,
     rising: Boolean(shot?.rising), z: ball.z,
+    beatenBy: beatenInfo.beatenBy,
     afterCrossTicks: shot?.afterCrossTicks ?? null,
     kickoffTick: state.kickoffTick,
   });
   applyMoves(state, team, moves);
-  state.lastGoal = { team, scorerName: scorer.name, minute, rising: Boolean(shot?.rising), z: ball.z, tick: state.tick, moveIds: moves };
-  state.scorerPlate = { name: scorer.name, team, minute, moveId: moves[0] ?? null, untilTick: state.tick + 240 };
-  state.crowdEruption = 1;
+  state.lastGoal = {
+    team, scorerName: scorer.name, minute, rising: Boolean(shot?.rising), z: ball.z, tick: state.tick, moveIds: moves,
+    beaten: beatenInfo.beaten, beatenBy: beatenInfo.beatenBy,
+    apexPx: shot?.apexPx ?? 0, powerPct: shot?.powerPct ?? 0, fromX: shot?.fromX ?? ball.x, fromY: shot?.fromY ?? ball.y,
+  };
+  state.scorerPlate = {
+    name: scorer.name, team, minute, moveId: moves[0] ?? null, untilTick: state.tick + 240,
+    beatenBy: beatenInfo.beatenBy, apexPx: shot?.apexPx ?? 0, powerPct: shot?.powerPct ?? 0,
+  };
   ball.owner = null;
   ball.vx = 0; ball.vy = 0; ball.vz = 0;
   ball.x = team === 0 ? PITCH.goalLineR + 8 : PITCH.goalLineL - 8;
@@ -346,6 +388,8 @@ function handleBallEvents(state) {
 
   if (events & BALL_EVENT.POST) {
     countOnTarget(state, ball.shot);
+    state.lastPostTick = state.tick;
+    state.lastPostSide = ball.x > PITCH.centreX ? 'right' : 'left';
     logEvent(state, 'post');
   }
 
@@ -355,6 +399,7 @@ function handleBallEvents(state) {
     const keeperDistance = dist(ball.x, ball.y, keeper.x, keeper.y);
     if (keeperDistance <= KEEPER.diveReach && Math.abs(ball.x - keeper.x) <= 34 && ball.z <= KEEPER.highReachZ && state.tick >= (state.keeperReactTick[defending] ?? 0)) {
       countOnTarget(state, ball.shot);
+      resolveShot(state, 'save');
       ball.vx = -ball.vx * 0.3 + state.rng.range(-30, 30);
       ball.vy = (ball.y - keeper.y) * 7 + state.rng.range(-50, 50);
       ball.vz = 130;
@@ -370,6 +415,7 @@ function handleBallEvents(state) {
     for (const defender of state.teams[defending].players) {
       if (defender.role === 'GK') continue;
       if (dist(ball.x, ball.y, defender.x, defender.y) <= BALL.interceptRadius && ball.z < 18 && ball.looseTicks > 3) {
+        resolveShot(state, 'block');
         ball.vx = -ball.vx * 0.25 + state.rng.range(-40, 40);
         ball.vy = state.rng.range(-160, 160);
         ball.shot = null;
@@ -392,11 +438,13 @@ function handleBallEvents(state) {
     return;
   }
   if (events & BALL_EVENT.OUT_SIDE) {
+    resolveShot(state, 'out');
     const team = 1 - ball.lastTouchTeam;
     startRestart(state, 'throw-in', team, ball.x, ball.y < PITCH.centreY ? PITCH.y + 8 : PITCH.y + PITCH.h - 8);
     return;
   }
   if (events & BALL_EVENT.OUT_BACK) {
+    resolveShot(state, 'out');
     const rightGoal = ball.x > PITCH.goalLineR;
     const defending = rightGoal ? 1 : 0;
     const attacking = 1 - defending;
@@ -409,7 +457,15 @@ function handleBallEvents(state) {
     return;
   }
 
-  if (ball.shot) return;
+  if (ball.shot) {
+    if (ballSpeed(ball) < 90 && ball.z === 0 && ball.looseTicks > 30) {
+      resolveShot(state, 'dead');
+      ball.shot = null;
+      ball.curlAccel = 0;
+    } else {
+      return;
+    }
+  }
 
   const target = ball.passTarget;
   if (target && dist(ball.x, ball.y, target.x, target.y) <= BALL.controlRadius + 5 && ball.z < 30) {
@@ -549,7 +605,7 @@ export function stepMatch(state, input) {
   if (state.phase === 'fulltime') return state.tickEvents;
   state.tick += 1;
   const dt = MATCH.step;
-  state.crowdEruption *= 0.996;
+  stepCrowdZones(state);
 
   if (state.phase === 'goal') {
     state.phaseTimer -= 1;
@@ -626,7 +682,7 @@ export function stepMatch(state, input) {
     ball.x = ball.owner.x + Math.cos(ball.owner.facing) * 13;
     ball.y = ball.owner.y + Math.sin(ball.owner.facing) * 13;
     ball.z = 0;
-    ball.trail.length = 0;
+    ball.arcTrail.length = 0;
     const dribbledGoal = isGoal(ball);
     if (dribbledGoal) {
       registerGoal(state, ball.owner.team);

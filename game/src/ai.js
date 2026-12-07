@@ -1,6 +1,7 @@
 // Team AI: formation anchors, pressing triggers, carrier choices and keeper positioning.
-import { KEEPER, PITCH, PLAYER_SPEED, PRESS, attackDirection, attackGoalX, clamp, defendGoalX, dist } from './config.js';
+import { KEEPER, PITCH, PLAYER_SPEED, PRESS, TRAP, attackDirection, attackGoalX, clamp, defendGoalX, dist } from './config.js';
 import { paceFactor } from './stamina.js';
+import { triangleFor } from './moves.js';
 
 export const PRESS_TRIGGER = 115;
 
@@ -54,6 +55,93 @@ export function pressersFor(state, team) {
   return pressers;
 }
 
+function nearestTeammateDistance(state, player) {
+  let best = Infinity;
+  for (const mate of state.teams[player.team].players) {
+    if (mate === player) continue;
+    best = Math.min(best, dist(player.x, player.y, mate.x, mate.y));
+  }
+  return best;
+}
+
+export function inTrapZone(state, player) {
+  if (Math.abs(player.y - PITCH.centreY) >= TRAP.wideBand) return true;
+  return nearestTeammateDistance(state, player) > TRAP.isolationDist;
+}
+
+function trapCarrier(state, team) {
+  const ball = state.ball;
+  if (ball.owner && ball.owner.team !== team) return inTrapZone(state, ball.owner) ? ball.owner : null;
+  if (!ball.owner && ball.passFrom && ball.passFrom.team !== team && ball.passTarget && inTrapZone(state, ball.passTarget)) {
+    return ball.passFrom;
+  }
+  return null;
+}
+
+export function pressTrapFor(state, team) {
+  const carrier = trapCarrier(state, team);
+  if (!carrier) return null;
+  const pool = state.teams[team].players.filter(
+    (player) => player.role !== 'GK' && dist(player.x, player.y, carrier.x, carrier.y) <= TRAP.poolRadius,
+  );
+  if (pool.length < 3) return null;
+  const dir = attackDirection(team);
+  const towardCentre = Math.sign(PITCH.centreY - carrier.y);
+  const from = ballPassOrigin(state, carrier);
+  const switchPoint = { x: carrier.x, y: PITCH.centreY + (carrier.y < PITCH.centreY ? 200 : -200) };
+  const targets = {
+    closer: { x: carrier.x - dir * 18, y: carrier.y + towardCentre * 22 },
+    locker: { x: from.x + (carrier.x - from.x) * 0.3, y: from.y + (carrier.y - from.y) * 0.3 },
+    cover: { x: (carrier.x + switchPoint.x) / 2, y: (carrier.y + switchPoint.y) / 2 },
+  };
+  const chosen = {};
+  const used = new Set();
+  for (const role of TRAP.roles) {
+    let best = null;
+    let bestDistance = Infinity;
+    for (const player of pool) {
+      if (used.has(player)) continue;
+      const distance = dist(player.x, player.y, targets[role].x, targets[role].y);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = player;
+      }
+    }
+    chosen[role] = best;
+    used.add(best);
+  }
+  const averageStamina = (chosen.closer.stamina + chosen.locker.stamina + chosen.cover.stamina) / 3;
+  if (averageStamina < TRAP.minStamina) return null;
+  return { closer: chosen.closer, locker: chosen.locker, cover: chosen.cover, targets, carrier };
+}
+
+function ballPassOrigin(state, carrier) {
+  const ball = state.ball;
+  if (ball.passFrom && ball.passFrom.team === carrier.team && ball.passFrom !== carrier) {
+    return { x: ball.passFrom.x, y: ball.passFrom.y };
+  }
+  let best = { x: carrier.homeX, y: carrier.homeY };
+  let bestDistance = Infinity;
+  for (const mate of state.teams[carrier.team].players) {
+    if (mate === carrier) continue;
+    const distance = dist(mate.homeX, mate.homeY, carrier.x, carrier.y);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = { x: mate.homeX, y: mate.homeY };
+    }
+  }
+  return best;
+}
+
+export function keeperDiveState(state, team) {
+  if (state.phase === 'goal' && state.lastGoal && state.lastGoal.team !== team && state.lastGoal.beaten) return 'beaten';
+  const ball = state.ball;
+  if (ball.shot && ball.shot.team !== team) {
+    return state.tick < (state.keeperReactTick[team] ?? 0) ? 'reacting' : 'diving';
+  }
+  return 'idle';
+}
+
 export function keeperReactionDelay(speed, difficulty) {
   return Math.max(KEEPER.minDelay, KEEPER.baseDelay - speed / KEEPER.speedDivisor) * difficulty.keeperDelayScale;
 }
@@ -86,6 +174,7 @@ export function keeperStep(state, keeper, dt) {
     keeper.x += (dx / distance) * step;
     keeper.y += (dy / distance) * step;
   }
+  keeper.speedNow = dt > 0 ? step / dt : 0;
   keeper.facing = keeper.team === 0 ? 0 : Math.PI;
   return step;
 }
@@ -152,6 +241,28 @@ export function decidePlayer(state, player) {
       intent.aimY = corner;
       return intent;
     }
+    const triangle = triangleFor(state, player.team);
+    if (triangle && triangle.players.includes(player) && state.tick >= (player.decideTick ?? 0)) {
+      let vertex = null;
+      let vertexScore = -Infinity;
+      for (const mate of triangle.players) {
+        if (mate === player) continue;
+        const lane = laneOpenness(state, player.team, player.x, player.y, mate.x, mate.y);
+        const forward = (mate.x - player.x) * dir;
+        const rotation = ball.passFrom === mate ? -45 : 0;
+        const score = lane * 1.1 + forward * 0.5 + rotation;
+        if (score > vertexScore) {
+          vertexScore = score;
+          vertex = mate;
+        }
+      }
+      if (vertex && (pressure < 130 || state.rng.next() < 0.3)) {
+        intent.action = 'pass';
+        intent.target = vertex;
+        intent.through = false;
+        return intent;
+      }
+    }
     const { target, score } = bestPassTarget(state, player);
     const wantsPass = target && (pressure < 84 || score > 105 || state.rng.next() < 0.02);
     if (wantsPass && state.tick >= (player.decideTick ?? 0)) {
@@ -170,7 +281,10 @@ export function decidePlayer(state, player) {
       }
     }
     intent.tx = goalX;
-    intent.ty = PITCH.centreY + clamp((player.y - PITCH.centreY) * 0.45, -120, 120);
+    const thirdLine = PITCH.goalLineL + ((PITCH.goalLineR - PITCH.goalLineL) * 2) / 3;
+    const inFinalThird = player.team === 0 ? player.x > thirdLine : player.x < PITCH.goalLineR - ((PITCH.goalLineR - PITCH.goalLineL) * 2) / 3;
+    const holdsWideLane = Math.abs(player.y - PITCH.centreY) >= TRAP.wideBand && pressure > 110 && !inFinalThird;
+    intent.ty = holdsWideLane ? player.y : PITCH.centreY + clamp((player.y - PITCH.centreY) * 0.45, -120, 120);
     if (nearestOpponent && nearestDistance < 120) {
       intent.tx += (player.x - nearestOpponent.x) * 0.7;
       intent.ty += (player.y - nearestOpponent.y) * 0.7;
@@ -180,6 +294,18 @@ export function decidePlayer(state, player) {
   }
 
   if (ball.owner && ball.owner.team === player.team) {
+    const triangle = triangleFor(state, player.team);
+    if (triangle && triangle.players.includes(player)) {
+      const ownerDistance = dist(player.x, player.y, ball.owner.x, ball.owner.y);
+      if (ownerDistance > 215) {
+        intent.tx = player.x + (ball.owner.x - player.x) * 0.35;
+        intent.ty = player.y + (ball.owner.y - player.y) * 0.35;
+      } else {
+        intent.tx = player.x;
+        intent.ty = player.y;
+      }
+      return intent;
+    }
     if (player.role === 'FW') {
       intent.tx = clamp(anchor.x + dir * 70, PITCH.x + 14, PITCH.x + PITCH.w - 14);
     }
@@ -187,6 +313,9 @@ export function decidePlayer(state, player) {
   }
 
   if (ball.owner && ball.owner.team !== player.team) {
+    const trap = pressTrapFor(state, player.team);
+    const trapIntent = trapRoleIntent(trap, player);
+    if (trapIntent) return trapIntent;
     const pressers = pressersFor(state, player.team);
     if (pressers.includes(player)) {
       intent.tx = ball.owner.x;
@@ -208,6 +337,9 @@ export function decidePlayer(state, player) {
   }
 
   if (!ball.owner) {
+    const trap = pressTrapFor(state, player.team);
+    const trapIntent = trapRoleIntent(trap, player);
+    if (trapIntent) return trapIntent;
     if (ball.passTarget === player) {
       const ballDistance = dist(player.x, player.y, ball.x, ball.y);
       if (ballDistance < 48) {
@@ -234,6 +366,26 @@ export function decidePlayer(state, player) {
   }
 
   return intent;
+}
+
+function trapRoleIntent(trap, player) {
+  if (!trap) return null;
+  for (const role of TRAP.roles) {
+    if (trap[role] === player) {
+      const target = trap.targets[role];
+      return {
+        tx: clamp(target.x, PITCH.x + 8, PITCH.x + PITCH.w - 8),
+        ty: clamp(target.y, PITCH.y + 8, PITCH.y + PITCH.h - 8),
+        sprint: true,
+        action: role === 'cover' ? null : 'press',
+        charge: 0,
+        aimX: attackGoalX(player.team),
+        aimY: PITCH.centreY,
+        target: null,
+      };
+    }
+  }
+  return null;
 }
 
 function ballSpeedBelow(state, limit) {

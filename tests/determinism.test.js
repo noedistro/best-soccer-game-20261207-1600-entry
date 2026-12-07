@@ -9,7 +9,8 @@ function stateHash(state) {
   const payload = JSON.stringify({
     score: state.score,
     scorers: state.scorers,
-    stats: state.stats.map((s) => ({ shots: s.shots, onTarget: s.onTarget, passesDone: s.passesDone, tackles: s.tackles, fouls: s.fouls, movesCount: s.movesCount, possessionTicks: s.possessionTicks })),
+    stats: state.stats.map((s) => ({ shots: s.shots, onTarget: s.onTarget, passesDone: s.passesDone, tackles: s.tackles, fouls: s.fouls, trapWins: s.trapWins, shotLog: s.shotLog, movesCount: s.movesCount, possessionTicks: s.possessionTicks })),
+    crowdZones: state.crowdZones,
     events: state.eventLog,
     ball: [Math.round(state.ball.x * 1000), Math.round(state.ball.y * 1000)],
   });

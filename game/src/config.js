@@ -1,5 +1,11 @@
 // Match geometry, tuning constants and the entry title: every number the game shows lives here.
-export const ENTRY_TITLE = 'TIDELINE DERBY v1: 11v11, 90-second matches, 12 named moves, 8 clubs, 6 pitches, 88 named players, 24 feats - passes build Shape, sprints cost stamina, crowd erupts at the line';
+export const ENTRY_TITLE = 'TIDELINE DERBY v2: 11v11, 90-second matches, 12 named moves, 8 clubs, 6 pitches, 88 named players, 24 feats - harbour arc over the dive, 3-man quay trap, 4 crowd zones, live ball telemetry';
+
+export const SYSTEMS = {
+  arc: 'Harbour Arc',
+  trap: 'Quay Trap',
+  triangle: 'Tideline Triangle',
+};
 
 export const VIEW = { width: 1280, height: 720 };
 
@@ -58,11 +64,45 @@ export const SHAPE = {
 };
 
 export const PASS = {
-  minSpeed: 380,
-  maxSpeed: 640,
+  minSpeed: 400,
+  maxSpeed: 660,
   leadFactor: 0.85,
   touchErrorSpeed: 520,
   loftDistance: 260,
+  triangleSpeedScale: 1.18,
+  triangleSpeedCap: 760,
+};
+
+export const ONE_TOUCH_MAX_HOLD = 0.6;
+
+export const ARC = {
+  apexCap: 50,
+  arcTrailMax: 24,
+};
+
+export const TRAP = {
+  roles: ['closer', 'locker', 'cover'],
+  wideBand: 150,
+  isolationDist: 170,
+  minStamina: 40,
+  poolRadius: 320,
+};
+
+export const TRIANGLE = {
+  minSide: 60,
+  maxSide: 260,
+  minArea: 1500,
+};
+
+export const CROWD = {
+  base: 0.08,
+  decay: 0.992,
+  labelMin: 0.7,
+  anticipationCap: 0.49,
+  postPulse: 0.3,
+  postDecay: 0.95,
+  trapPulse: 0.25,
+  trapDecay: 0.97,
 };
 
 export const SHOT = {

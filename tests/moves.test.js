@@ -116,11 +116,20 @@ test('Pierhead Header and Last-Light Lob read the goal context', () => {
   assert.ok(!missed.includes('pierhead-header'));
 
   const lob = createMoveTracker();
-  const firedLob = detectMoves(lob, { type: 'goal', team: 0, tick: 900, rising: true, z: 22, afterCrossTicks: null, kickoffTick: 0 });
-  assert.ok(firedLob.includes('last-light-lob'));
+  const firedLob = detectMoves(lob, { type: 'goal', team: 0, tick: 900, rising: true, z: 34, beatenBy: 'height', afterCrossTicks: null, kickoffTick: 0 });
+  assert.ok(firedLob.includes('last-light-lob'), 'rising over the dive fires');
+  const reach = createMoveTracker();
+  const firedReach = detectMoves(reach, { type: 'goal', team: 0, tick: 900, rising: true, z: 12, beatenBy: 'reach', afterCrossTicks: null, kickoffTick: 0 });
+  assert.ok(firedReach.includes('last-light-lob'), 'rising beyond the glove fires');
+  const reaction = createMoveTracker();
+  const missedReaction = detectMoves(reaction, { type: 'goal', team: 0, tick: 900, rising: true, z: 12, beatenBy: 'reaction', afterCrossTicks: null, kickoffTick: 0 });
+  assert.ok(!missedReaction.includes('last-light-lob'), 'keeper never moved: no lob credit');
+  const unbeaten = createMoveTracker();
+  const missedUnbeaten = detectMoves(unbeaten, { type: 'goal', team: 0, tick: 900, rising: true, z: 30, beatenBy: null, afterCrossTicks: null, kickoffTick: 0 });
+  assert.ok(!missedUnbeaten.includes('last-light-lob'), 'rising without a beaten keeper does not fire');
   const flat = createMoveTracker();
-  const missedLob = detectMoves(flat, { type: 'goal', team: 0, tick: 900, rising: false, z: 0, afterCrossTicks: null, kickoffTick: 0 });
-  assert.ok(!missedLob.includes('last-light-lob'));
+  const missedLob = detectMoves(flat, { type: 'goal', team: 0, tick: 900, rising: false, z: 0, beatenBy: 'height', afterCrossTicks: null, kickoffTick: 0 });
+  assert.ok(!missedLob.includes('last-light-lob'), 'a flat shot is never a lob');
 });
 
 test('Saltmarsh Slide needs a sprinting tackle won', () => {

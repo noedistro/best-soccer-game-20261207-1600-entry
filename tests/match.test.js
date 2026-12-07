@@ -66,6 +66,27 @@ test('a goal increments the score exactly once and resets to kickoff', () => {
   assert.equal(state.ball.x, PITCH.centreX, 'kickoff reset centres the ball');
 });
 
+test('an arc goal records beatenBy and apex once and logs one shot entry', () => {
+  const state = fresh();
+  const shooter = state.teams[0].players[10];
+  shooter.x = 1000; shooter.y = 360;
+  state.ball.owner = shooter;
+  state.ball.x = shooter.x; state.ball.y = shooter.y;
+  state.shape[0].value = 5;
+  executeShot(state, shooter, 1.0, PITCH.goalLineR, 330);
+  assert.equal(state.ball.shot.apexPx, 50, 'full charge stores the capped apex');
+  for (let i = 0; i < 400 && state.phase !== 'goal'; i += 1) stepMatch(state, null);
+  assert.equal(state.phase, 'goal');
+  assert.equal(state.lastGoal.apexPx, 50);
+  assert.ok(['height', 'reach', 'reaction'].includes(state.lastGoal.beatenBy), `beatenBy ${state.lastGoal.beatenBy}`);
+  assert.equal(state.lastGoal.beaten, true);
+  assert.equal(state.scorerPlate.beatenBy, state.lastGoal.beatenBy);
+  assert.equal(state.stats[0].shotLog.length, 1);
+  assert.deepEqual(state.stats[0].shotLog[0], { x: state.lastGoal.fromX, y: state.lastGoal.fromY, onTarget: true, goal: true });
+  for (let i = 0; i < 400 && state.phase === 'goal'; i += 1) stepMatch(state, null);
+  assert.equal(state.stats[0].shotLog.length, 1, 'the net never logs the goal twice');
+});
+
 test('goal on the final tick counts, then full time follows', () => {
   const state = fresh();
   state.halftimeDone = true;
