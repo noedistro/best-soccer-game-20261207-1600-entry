@@ -45,8 +45,11 @@ function trapScene() {
 test('trap constants are pinned', () => {
   assert.deepEqual(TRAP.roles, ['closer', 'locker', 'cover']);
   assert.equal(TRAP.minStamina, 40);
-  assert.equal(TRAP.poolRadius, 320);
+  assert.equal(TRAP.poolRadius, 340);
   assert.equal(TRAP.isolationDist, 170);
+  assert.equal(TRAP.closerGap, 30);
+  assert.equal(TRAP.lockerT, 0.45);
+  assert.equal(TRAP.coverLane, 240);
 });
 
 test('a wide carrier draws a three-role trap with distinct players and lane targets', () => {
@@ -55,9 +58,10 @@ test('a wide carrier draws a three-role trap with distinct players and lane targ
   assert.ok(trap, 'trap active on a wide carrier');
   const roles = [trap.closer, trap.locker, trap.cover];
   assert.equal(new Set(roles).size, 3, 'no player holds two roles');
-  assert.equal(trap.targets.closer.x, carrier.x + 18, 'closer shades toward the pressing goal');
-  assert.equal(trap.targets.closer.y, carrier.y - 22, 'closer shades toward the middle');
+  assert.equal(trap.targets.closer.x, carrier.x + 30, 'closer stands 30px goal-side of the carrier');
+  assert.equal(trap.targets.closer.y, carrier.y - 16, 'closer shades toward the middle');
   assert.ok(trap.targets.cover.y < carrier.y, 'cover guards the far switch lane');
+  assert.ok(Math.abs(trap.targets.cover.y - (carrier.y - 240)) < 1e-9, 'cover lane is 240px toward the far touchline');
 });
 
 test('trap needs a wide or isolated carrier: 149 stays off, 150 switches on', () => {
@@ -171,9 +175,9 @@ function triangleScene() {
   const a = state.teams[0].players[4];
   const b = state.teams[0].players[5];
   const c = state.teams[0].players[6];
-  a.x = 500; a.y = 300;
-  b.x = 620; b.y = 300;
-  c.x = 560; c.y = 400;
+  a.x = 480; a.y = 300;
+  b.x = 680; b.y = 300;
+  c.x = 580; c.y = 430;
   for (const player of state.teams[0].players) {
     if (![a, b, c].includes(player) && player.role !== 'GK') {
       player.x = 150;
@@ -188,24 +192,28 @@ function triangleScene() {
   return { state, a, b, c };
 }
 
-test('triangleFor finds a valid passing triangle around the carrier', () => {
+test('triangleFor finds a valid wide passing triangle around the carrier', () => {
   const { state, a, b, c } = triangleScene();
   const triangle = triangleFor(state, 0);
   assert.ok(triangle, 'triangle active');
   assert.deepEqual(new Set(triangle.players), new Set([a, b, c]));
-  assert.ok(triangle.area >= 1500);
+  assert.ok(triangle.area >= 9000);
+  assert.ok(triangle.spanX >= 190 || triangle.spanY >= 130, 'the triangle stretches');
 });
 
-test('triangleFor rejects collinear, too-short and too-long sides', () => {
+test('triangleFor rejects collinear, too-short, too-long and too-narrow triples', () => {
   const { state, a, b, c } = triangleScene();
-  c.x = 560; c.y = 300;
+  c.x = 580; c.y = 300;
   assert.equal(triangleFor(state, 0), null, 'collinear triple has no area');
-  c.x = 560; c.y = 400;
-  b.x = a.x + 59; b.y = a.y;
-  assert.equal(triangleFor(state, 0), null, 'side of 59');
-  b.x = a.x + 261; b.y = a.y;
-  c.x = a.x + 130; c.y = a.y + 120;
-  assert.equal(triangleFor(state, 0), null, 'side of 261');
+  c.x = 580; c.y = 430;
+  b.x = a.x + 89; b.y = a.y;
+  assert.equal(triangleFor(state, 0), null, 'side of 89');
+  b.x = a.x + 431; b.y = a.y;
+  c.x = a.x + 215; c.y = a.y + 150;
+  assert.equal(triangleFor(state, 0), null, 'side of 431');
+  b.x = 660; b.y = 300;
+  c.x = 570; c.y = 400;
+  assert.equal(triangleFor(state, 0), null, 'spanX 180 with spanY 100 is too narrow');
 });
 
 test('triangleFor needs the ball context inside the triple', () => {
@@ -216,8 +224,13 @@ test('triangleFor needs the ball context inside the triple', () => {
   assert.equal(triangleFor(state, 0), null, 'carrier far from the triple');
 });
 
-test('a pass inside the triangle travels at 1.18x capped at 760, a plain pass keeps the v1 speed', () => {
-  const { state, a, b } = triangleScene();
+test('a chain-matched triangle pass travels at 1.18x capped at 760, other passes keep base speed', () => {
+  const { state, a, b, c } = triangleScene();
+  const tracker = createMoveTracker();
+  const pass = (from, to, tick) => detectMoves(tracker, { type: 'pass', team: 0, from, to, tick, fromX: 0, fromY: 300, toX: 0, toY: 300, wide: false, intoBox: false, pressured: false, forward: false, holdSeconds: 0.4 });
+  pass(b.index, c.index, 10);
+  pass(c.index, a.index, 40);
+  state.tracker = tracker;
   state.holderSinceTick = state.tick;
   assert.ok(executePass(state, a, b));
   const distance = Math.hypot(b.x - a.x, b.y - a.y);
@@ -277,17 +290,25 @@ test('a diving keeper never steps beyond maxSpeed times dt', () => {
   }
 });
 
-test('probe: trap ticks and cover conjunction ticks occur across seeds 1..50', () => {
+test('probe funnel: wide ticks, trap ticks, conjunction and cover ticks occur across seeds 1..50', () => {
+  let wideTicks = 0;
   let trapTicks = 0;
+  let bothTicks = 0;
   let coverTicks = 0;
   for (let seed = 1; seed <= 50; seed += 1) {
     const state = createMatch({ seed, homeIndex: 0, awayIndex: 1, pitchIndex: 0, difficultyIndex: 1 });
     while (state.phase !== 'fulltime') {
       stepMatch(state, null);
-      if (pressTrapFor(state, 0) || pressTrapFor(state, 1)) trapTicks += 1;
+      const wide = Boolean(triangleFor(state, 0) || triangleFor(state, 1));
+      const trap = Boolean(pressTrapFor(state, 0) || pressTrapFor(state, 1));
+      if (wide) wideTicks += 1;
+      if (trap) trapTicks += 1;
+      if (wide && trap) bothTicks += 1;
       if (coverScore(state) >= 0) coverTicks += 1;
     }
   }
+  assert.ok(wideTicks > 0, `wide-triangle ticks across 50 seeds: ${wideTicks}`);
   assert.ok(trapTicks > 0, `trap-active ticks across 50 seeds: ${trapTicks}`);
+  assert.ok(bothTicks > 0, `wide+trap conjunction ticks across 50 seeds: ${bothTicks}`);
   assert.ok(coverTicks > 0, `cover conjunction ticks across 50 seeds: ${coverTicks}`);
 });

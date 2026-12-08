@@ -29,8 +29,7 @@ export function createSound() {
       gain.gain.setValueAtTime(gainValue, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + seconds);
       osc.connect(gain).connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + seconds + 0.02);
+      osc.start(now); osc.stop(now + seconds + 0.02);
     } catch {
       // Sound is decoration: a broken audio stack stays silent, never fatal.
     }

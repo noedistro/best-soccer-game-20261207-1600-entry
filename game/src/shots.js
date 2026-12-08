@@ -4,10 +4,8 @@ import { ONE_TOUCH_MAX_HOLD, PITCH } from './config.js';
 import { pressTrapFor } from './ai.js';
 import { chainMatchesTriangle, triangleFor } from './moves.js';
 import { stepCrowdZones, zoneEruption } from './crowd.js';
-import { CLUBS } from './clubs.js';
-import { PITCHES } from './pitches.js';
 import { createMatch, minuteOf, stepMatch } from './match.js';
-import { createSeason, nextFixture, playRound, recordResult, seasonTable, simulateMatch } from './league.js';
+import { createSeason, fixturePitchIndex, nextFixture, playRound, playerResultFor, recordResult, seasonTable } from './league.js';
 import { SCREEN } from './render.js';
 
 export function coverScore(state) {
@@ -17,7 +15,11 @@ export function coverScore(state) {
   if (ballSpeed(ball) < 220) return -1;
   const triangle = triangleFor(state, 0);
   if (!triangle) return -1;
+  if (triangle.area < 9000) return -1;
+  if (triangle.spanX < 190 && triangle.spanY < 130) return -1;
   if (!triangle.players.includes(ball.passFrom) || !triangle.players.includes(ball.passTarget)) return -1;
+  const passDistance = Math.hypot(ball.passTarget.x - ball.passFrom.x, ball.passTarget.y - ball.passFrom.y);
+  if (passDistance < 160) return -1;
   if (!chainMatchesTriangle(state.tracker, triangle)) return -1;
   if (!pressTrapFor(state, 1)) return -1;
   if (!ball.passMeta || ball.passMeta.holdSeconds > ONE_TOUCH_MAX_HOLD) return -1;
@@ -36,9 +38,9 @@ export function coverScore(state) {
   }
   const toTarget = Math.hypot(ball.passTarget.x - ball.x, ball.passTarget.y - ball.y);
   const fromPasser = Math.hypot(ball.passFrom.x - ball.x, ball.passFrom.y - ball.y);
-  if (nearest < 55 || toTarget < 70 || toTarget > 300 || fromPasser < 45) return -1;
+  if (nearest < 60 || toTarget < 70 || toTarget > 340 || fromPasser < 45) return -1;
   if (ball.x < 180 || ball.x > 1100 || ball.y < 150 || ball.y > 570) return -1;
-  let score = shape * 10 + nearest;
+  let score = shape * 10 + nearest + Math.min(80, triangle.area / 400) + passDistance * 0.1;
   if (home === 2 && away === 1) score += 60;
   else score += 35;
   if (minute >= 58 && minute <= 74) score += 25;
@@ -68,6 +70,7 @@ function stageCover(seed) {
     }
   }
   const state = runToTick(seed, Math.max(bestTick, 0));
+  const tri = triangleFor(state, 0);
   return {
     screen: SCREEN.PLAY,
     state,
@@ -79,7 +82,11 @@ function stageCover(seed) {
       banner: Boolean(state.banner && state.banner.untilTick > state.tick),
       bannerMove: state.banner?.moveId ?? null,
       shape: state.ball.passFrom ? state.shape[state.ball.passFrom.team].value : 0,
-      triangle: Boolean(triangleFor(state, 0) && chainMatchesTriangle(state.tracker, triangleFor(state, 0))),
+      triangle: Boolean(tri && chainMatchesTriangle(state.tracker, tri)),
+      triangleArea: tri?.area ?? 0,
+      passDistance: state.ball.passFrom && state.ball.passTarget
+        ? Math.hypot(state.ball.passTarget.x - state.ball.passFrom.x, state.ball.passTarget.y - state.ball.passFrom.y)
+        : 0,
       trap: Boolean(pressTrapFor(state, 1)),
       oneTouch: Boolean(state.ball.passMeta && state.ball.passMeta.holdSeconds <= ONE_TOUCH_MAX_HOLD),
       tickScore: bestScore,
@@ -90,15 +97,17 @@ function stageCover(seed) {
 export function goalScore(state) {
   const goal = state.lastGoal;
   if (!goal || goal.team !== 0) return -1;
+  if (!goal.rising) return -1;
   if (goal.beatenBy !== 'height' && goal.beatenBy !== 'reach') return -1;
   const ball = state.ball;
   if (ball.z < 34) return -1;
-  if ((goal.fromX ?? 0) < 880) return -1;
+  if ((goal.fromX ?? 0) < 760) return -1;
+  if ((goal.apexPx ?? 0) < 28) return -1;
   const toTopPost = Math.abs(ball.y - PITCH.mouthY0);
   const toBottomPost = Math.abs(ball.y - PITCH.mouthY1);
   const cornerGap = Math.min(toTopPost, toBottomPost);
   if (cornerGap > 30) return -1;
-  const atCapture = { ...state, tick: goal.tick + 6 };
+  const atCapture = { ...state, tick: goal.tick + 2 };
   stepCrowdZones(atCapture);
   if (zoneEruption(atCapture, 'lantern-end') < 0.8) return -1;
   if (zoneEruption(atCapture, 'harbour-end') > 0.2) return -1;
@@ -116,11 +125,11 @@ function stageGoal(seed) {
   while (probe.phase !== 'fulltime') {
     stepMatch(probe, null);
     if (probe.phase === 'goal' && probe.lastGoal && probe.lastGoal.tick === probe.tick) {
-      if (fallbackTick < 0 && probe.lastGoal.rising) fallbackTick = probe.lastGoal.tick + 6;
+      if (fallbackTick < 0 && probe.lastGoal.rising) fallbackTick = probe.lastGoal.tick + 2;
       const score = goalScore(probe);
       if (score > bestScore) {
         bestScore = score;
-        targetTick = probe.lastGoal.tick + 6;
+        targetTick = probe.lastGoal.tick + 2;
       }
     }
   }
@@ -158,25 +167,6 @@ function stageLeague(seed) {
   };
 }
 
-function fixturePitchIndex(fixture) {
-  const pitchId = CLUBS[fixture.home].homePitch;
-  return Math.max(0, PITCHES.findIndex((pitch) => pitch.id === pitchId));
-}
-
-function mapPlayerResult(fixture, season, state) {
-  const playerHome = fixture.home === season.playerClub;
-  if (playerHome) {
-    return { homeGoals: state.score[0], awayGoals: state.score[1], scorers: state.scorers, stats: state.stats, winner: state.winner };
-  }
-  return {
-    homeGoals: state.score[1],
-    awayGoals: state.score[0],
-    scorers: state.scorers.map((scorer) => ({ ...scorer, team: 1 - scorer.team })),
-    stats: [state.stats[1], state.stats[0]],
-    winner: state.winner === null || state.winner === 'shared' ? state.winner : 1 - state.winner,
-  };
-}
-
 function stageFulltime(seed) {
   const season = createSeason({ seed, difficultyIndex: 1 });
   playRound(season, 1);
@@ -185,12 +175,8 @@ function stageFulltime(seed) {
   const opponent = fixture.home === season.playerClub ? fixture.away : fixture.home;
   const state = createMatch({ seed: seed * 31 + 7, homeIndex: season.playerClub, awayIndex: opponent, pitchIndex: fixturePitchIndex(fixture), difficultyIndex: 1 });
   while (state.phase !== 'fulltime') stepMatch(state, null);
-  recordResult(season, fixture, mapPlayerResult(fixture, season, state));
-  for (const other of season.fixtures) {
-    if (other.round !== fixture.round || other.played) continue;
-    const result = simulateMatch(seed * 1000 + other.round * 37 + other.home * 11 + other.away * 5, other.home, other.away, fixturePitchIndex(other), 1);
-    recordResult(season, other, result);
-  }
+  recordResult(season, fixture, playerResultFor(fixture, season.playerClub, state));
+  playRound(season, fixture.round);
   return {
     screen: SCREEN.FULLTIME,
     state,

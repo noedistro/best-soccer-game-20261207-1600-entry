@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PITCH, SYSTEMS } from '../game/src/config.js';
-import { STAND, adBoardTexts } from '../game/src/crowd.js';
-import { RADAR, bannerModel, drawMatchHud, radarDots, scoreboardModel, tickerLine, trapStatus } from '../game/src/hud.js';
+import { STAND, crowdHeadRadius, drawCrowd } from '../game/src/crowd.js';
+import { SCORER_PLATE, bannerModel, drawMatchHud, scoreboardModel, telemetryLine, telemetryParts, trapStatus } from '../game/src/hud.js';
 import { createMatch } from '../game/src/match.js';
 import { moveById } from '../game/src/moves.js';
-import { aimModel, drawScene } from '../game/src/render.js';
+import { aimModel, drawScene, project } from '../game/src/render.js';
 import { stageShot } from '../game/src/shots.js';
 
 function shotSeeds() {
@@ -33,9 +33,8 @@ function stubCtx() {
   };
 }
 
-test('cover banner headlines the drawn triangle and keeps the sim move as companion', () => {
+test('cover banner headlines the drawn triangle and names the sim move on one plate', () => {
   const state = stageShot('cover', shotSeeds().cover).state;
-  assert.equal(state.banner.moveId, 'saltmarsh-slide', 'seed premise: sim banner is the slide');
   const model = bannerModel(state);
   assert.ok(model, 'banner model exists on the cover tick');
   assert.ok(model.headline.includes(SYSTEMS.triangle), `headline names the drawn geometry: ${model.headline}`);
@@ -45,8 +44,11 @@ test('cover banner headlines the drawn triangle and keeps the sim move as compan
     assert.ok(model.sub.includes(player.name), `sub names ${player.name}: ${model.sub}`);
   }
   assert.ok(model.sub.includes('one-touch'), 'sub carries the measured one-touch tag');
-  assert.ok(model.companion.includes(moveById('saltmarsh-slide').name), 'companion names the sim move');
-  assert.ok(model.companion.includes('Shape +1'), 'companion carries the real Shape reward');
+  assert.equal(model.companion, undefined, 'v3 has no companion plate');
+  if (state.banner.moveId !== 'brinepool-triangle') {
+    assert.ok(model.move.includes(moveById(state.banner.moveId).name), 'the single plate still names the sim move');
+    assert.ok(model.move.includes('Shape +1'), 'the move suffix carries the real Shape reward');
+  }
 });
 
 test('a fired triangle move headlines itself with the Shape reward', () => {
@@ -55,7 +57,7 @@ test('a fired triangle move headlines itself with the Shape reward', () => {
   const model = bannerModel(state);
   assert.ok(model.headline.includes(moveById('brinepool-triangle').name), model.headline);
   assert.ok(model.headline.includes('Shape +1'), 'fired move may claim its reward');
-  assert.equal(model.companion, null, 'no companion when headline already is the sim move');
+  assert.equal(model.move, null, 'no move suffix when headline already is the sim move');
 });
 
 test('without triangle geometry the banner headlines the sim move and club', () => {
@@ -69,58 +71,43 @@ test('without triangle geometry the banner headlines the sim move and club', () 
   assert.equal(bannerModel(state), null, 'no banner, no plate');
 });
 
-test('ticker reports the latest real event with sim names', () => {
+test('ball readout reports measured speed, power and one-touch only while the ball is loose', () => {
   const cover = stageShot('cover', shotSeeds().cover).state;
-  const coverLine = tickerLine(cover);
-  assert.ok(coverLine.includes(cover.ball.passFrom.name), coverLine);
-  assert.ok(coverLine.includes(cover.ball.passTarget.name), coverLine);
-  assert.ok(coverLine.includes(cover.teams[0].club.name), coverLine);
-  assert.ok(coverLine.includes('one-touch'), 'pass tag is measured, not decorative');
-
-  const goal = stageShot('goal', shotSeeds().goal).state;
-  const goalLine = tickerLine(goal);
-  assert.ok(goalLine.includes('GOAL'), goalLine);
-  assert.ok(goalLine.includes(goal.lastGoal.scorerName), goalLine);
-  assert.ok(goalLine.includes(`${goal.score[0]}-${goal.score[1]}`), goalLine);
-  assert.ok(goalLine.includes('over the dive'), 'height-beaten phrase matches the computed cause');
-});
-
-test('ticker prefers the newest event and falls back to the ball owner', () => {
-  const state = stageShot('cover', shotSeeds().cover).state;
-  state.lastGoal = { team: 1, scorerName: state.teams[1].players[10].name, minute: 69, tick: state.tick, beatenBy: 'reach' };
-  const line = tickerLine(state);
-  assert.ok(line.includes('GOAL') && line.includes(state.lastGoal.scorerName), `fresh goal beats the pass: ${line}`);
-  assert.ok(line.includes('beyond the glove'), 'reach phrase matches the computed cause');
-
+  const parts = telemetryParts(cover);
+  assert.ok(parts.length >= 2, 'readout has parts on the cover tick');
+  assert.ok(parts[0].startsWith('BALL ') && parts[0].endsWith(' px/s'), parts[0]);
+  assert.ok(parts.some((part) => part.startsWith('POWER ')), 'power part present');
+  assert.ok(parts.includes('ONE-TOUCH'), 'one-touch part is measured, not decorative');
+  assert.equal(telemetryLine(cover), parts.join(' · '), 'line joins the same parts');
   const fresh = createMatch({ seed: 4, homeIndex: 0, awayIndex: 1, pitchIndex: 0, difficultyIndex: 1 });
-  fresh.lastTrapWin = { team: 1, tick: fresh.tick };
-  const trapLine = tickerLine(fresh);
-  assert.ok(trapLine.includes(SYSTEMS.trap), trapLine);
-  assert.ok(trapLine.includes(fresh.teams[1].club.name), trapLine);
-
-  fresh.lastTrapWin = null;
-  const ownerLine = tickerLine(fresh);
-  assert.ok(ownerLine.includes(fresh.ball.owner.name), `owner fallback: ${ownerLine}`);
+  assert.deepEqual(telemetryParts(fresh), [], 'owned ball shows no readout');
+  assert.equal(telemetryLine(fresh), null);
 });
 
-test('radar dots are the 22 real positions plus the ball', () => {
-  const state = stageShot('cover', shotSeeds().cover).state;
-  const dots = radarDots(state);
-  assert.equal(dots.players.length, 22);
-  assert.equal(dots.players.filter((d) => d.team === 0).length, 11);
-  assert.equal(dots.players.filter((d) => d.team === 1).length, 11);
-  assert.equal(dots.players.filter((d) => d.controlled).length, 1, 'exactly one controlled marker');
-  for (const dot of [...dots.players, dots.ball]) {
-    assert.ok(dot.x >= 0 && dot.x <= 1 && dot.y >= 0 && dot.y <= 1, `dot inside panel ${dot.x},${dot.y}`);
+test('scorer plate sits in the top band clear of the arc corridor, mouths and centre circle', () => {
+  assert.deepEqual(SCORER_PLATE, { x: 370, y: 64, w: 540, h: 88 });
+  const rect = SCORER_PLATE;
+  const segHitsRect = (a, b) => {
+    const steps = 64;
+    for (let i = 0; i <= steps; i += 1) {
+      const x = a.x + ((b.x - a.x) * i) / steps;
+      const y = a.y + ((b.y - a.y) * i) / steps;
+      if (x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h) return true;
+    }
+    return false;
+  };
+  for (const fromY of [PITCH.mouthY0, PITCH.centreY, PITCH.mouthY1]) {
+    const from = project(760, fromY);
+    const mouth = project(PITCH.goalLineR, PITCH.centreY);
+    assert.equal(segHitsRect(from, mouth), false, `arc corridor from y ${fromY} clears the plate`);
   }
-  const expectedX = (state.ball.x - PITCH.x) / PITCH.w;
-  const expectedY = (state.ball.y - PITCH.y) / PITCH.h;
-  assert.ok(Math.abs(dots.ball.x - expectedX) < 1e-9, 'ball dot maps the real ball x');
-  assert.ok(Math.abs(dots.ball.y - expectedY) < 1e-9, 'ball dot maps the real ball y');
-  const keeper = dots.players[0];
-  assert.ok(Math.abs(keeper.x - (state.teams[0].players[0].x - PITCH.x) / PITCH.w) < 1e-9, 'keeper dot maps the real keeper');
-  assert.ok(RADAR.y > PITCH.mouthY1, 'radar panel sits below the goal mouths');
-  assert.ok(RADAR.y + RADAR.h < 664, 'radar panel clears the ticker strip');
+  for (const lineX of [PITCH.goalLineL, PITCH.goalLineR]) {
+    const top = project(lineX, PITCH.mouthY0);
+    assert.ok(top.y > rect.y + rect.h, 'plate ends above both goal mouths');
+  }
+  const centre = project(PITCH.centreX, PITCH.centreY);
+  assert.ok(centre.y - 70 > rect.y + rect.h, 'plate clears the centre circle');
+  assert.ok(rect.y >= 60, 'plate clears the scoreboard band');
 });
 
 test('scoreboard model carries shorts, score and clock from state', () => {
@@ -160,43 +147,44 @@ test('aim model points at the real pass receiver, then at the mouse', () => {
   assert.equal(aimModel(fresh, { showAim: false, aimX: 900, aimY: 200 }), null, 'hidden aim stays hidden');
 });
 
-test('ad boards speak harbour names and clear both goal mouths', () => {
-  const state = stageShot('cover', shotSeeds().cover).state;
-  const boards = adBoardTexts(state);
-  assert.equal(boards.length, 5);
-  const joined = boards.join(' | ');
-  assert.ok(joined.includes(state.teams[0].club.name.toUpperCase()), joined);
-  assert.ok(joined.includes(state.teams[1].club.name.toUpperCase()), joined);
-  assert.ok(joined.includes(state.pitch.name.toUpperCase()), joined);
-  assert.ok(joined.includes('TIDELINE DERBY'), 'centre board names the derby');
-  assert.ok(joined.includes(state.pitch.note.toUpperCase()), 'boards carry the pitch note from data');
-  assert.ok(!joined.includes('HARBOUR END') && !joined.includes('LANTERN END'), 'boards never borrow the eruption-only zone labels');
-  assert.ok(STAND.topY + STAND.h <= PITCH.y, 'top stand ends where the pitch begins');
-  assert.ok(STAND.bottomY >= PITCH.y + PITCH.h, 'bottom stand starts where the pitch ends');
-  assert.ok(STAND.boardTopY + STAND.boardH < PITCH.mouthY0, 'top boards clear the goal mouths');
-  assert.ok(STAND.boardBottomY > PITCH.mouthY1, 'bottom boards clear the goal mouths');
+test('stands are colour mass in pinned bands with no board or zone text', () => {
+  assert.equal(STAND.farY, 62);
+  assert.equal(STAND.farY + STAND.farH, 146, 'far stand ends above the pitch far edge');
+  assert.equal(STAND.nearY, 636);
+  assert.equal(STAND.nearY + STAND.nearH, 664, 'near stand ends where the bottom strip begins');
+  assert.ok(crowdHeadRadius(0.8) > crowdHeadRadius(0.1), 'erupting heads draw larger than seated heads');
+  assert.equal(crowdHeadRadius(0.8), 4.6);
+  assert.equal(crowdHeadRadius(0.1), 3.4);
+  const state = stageShot('goal', shotSeeds().goal).state;
+  const ctx = stubCtx();
+  drawCrowd(ctx, state);
+  const joined = ctx.texts.join(' | ');
+  assert.ok(!joined.includes('LANTERN END') && !joined.includes('HARBOUR END'), 'zones read as colour, never text');
+  assert.ok(!joined.includes(state.teams[0].club.name.toUpperCase()), 'no ad-board club text');
 });
 
-test('match HUD and scene paint radar, ticker, banner and boards without throwing', () => {
+test('match HUD and scene paint banner, readout and scorer plate without radar or ticker text', () => {
   const cover = stageShot('cover', shotSeeds().cover).state;
   const hudCtx = stubCtx();
   drawMatchHud(hudCtx, cover);
   const hudText = hudCtx.texts.join(' | ');
-  assert.ok(hudText.includes('HARBOUR RADAR'), 'radar label paints');
+  assert.ok(!hudText.includes('HARBOUR RADAR'), 'radar plate is gone');
   assert.ok(hudText.includes(SYSTEMS.triangle.toUpperCase()), 'banner headline paints');
-  assert.ok(hudText.includes(cover.ball.passTarget.name), 'ticker names the receiver');
+  assert.ok(hudText.includes(cover.ball.passTarget.name), 'banner names the receiver');
+  assert.ok(hudText.includes('px/s'), 'ball readout paints measured units');
   assert.ok(hudText.includes('no offside'), 'fairness declaration survives the redesign');
 
   const sceneCtx = stubCtx();
   drawScene(sceneCtx, cover, { showAim: true, aimX: cover.ball.passTarget.x, aimY: cover.ball.passTarget.y });
   const sceneText = sceneCtx.texts.join(' | ');
-  assert.ok(sceneText.includes(cover.teams[0].club.name.toUpperCase()), 'ad boards paint club names');
+  assert.ok(!sceneText.includes(cover.teams[0].club.name.toUpperCase()), 'no ad boards in the scene');
+  assert.ok(!sceneText.includes('AIM'), 'aim label text is gone, the ring remains');
 
   const goal = stageShot('goal', shotSeeds().goal).state;
   const goalCtx = stubCtx();
   drawMatchHud(goalCtx, goal);
   const goalText = goalCtx.texts.join(' | ');
   assert.ok(goalText.includes('GOAL!'), 'scorer plate still paints');
-  assert.ok(goalText.includes(goal.lastGoal.scorerName), 'ticker names the scorer');
-  assert.ok(goalText.includes('LANTERN END') || sceneText.length > 0, 'goal frame paints');
+  assert.ok(goalText.includes(goal.lastGoal.scorerName), 'scorer plate names the scorer');
+  assert.ok(goalText.includes('over the dive') || goalText.includes('beyond the glove'), 'beaten phrase matches the computed cause');
 });

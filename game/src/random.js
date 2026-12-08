@@ -9,15 +9,9 @@ export function createRandom(seed) {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
-  function range(low, high) {
-    return low + next() * (high - low);
-  }
-  function int(count) {
-    return Math.floor(next() * count);
-  }
-  function pick(items) {
-    return items[int(items.length)];
-  }
+  function range(low, high) { return low + next() * (high - low); }
+  function int(count) { return Math.floor(next() * count); }
+  function pick(items) { return items[int(items.length)]; }
   function gauss() {
     const u = Math.max(next(), 1e-9);
     const v = next();

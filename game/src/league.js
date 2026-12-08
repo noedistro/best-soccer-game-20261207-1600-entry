@@ -60,9 +60,7 @@ export function createSeason(opts = {}) {
   };
 }
 
-export function seasonTable(season) {
-  return buildLeagueTable(season.fixtures);
-}
+export function seasonTable(season) { return buildLeagueTable(season.fixtures); }
 
 export function nextFixture(season) {
   return season.fixtures.find((fixture) => !fixture.played && (fixture.home === season.playerClub || fixture.away === season.playerClub)) ?? null;
@@ -91,10 +89,24 @@ export function simulateMatch(seed, homeIndex, awayIndex, pitchIndex, difficulty
   };
 }
 
-function fixturePitchIndex(fixture) {
+export function fixturePitchIndex(fixture) {
   const homeClub = CLUBS[fixture.home];
   const pitch = pitchById(homeClub.homePitch);
   return Math.max(0, ['harbour-floodlights', 'market-square', 'rooftop-cage', 'saltmarsh-flat', 'lantern-pier', 'ironquay-yard'].indexOf(pitch.id));
+}
+
+// A played player match mapped into fixture home/away terms for recordResult.
+export function playerResultFor(fixture, playerClub, state) {
+  if (fixture.home === playerClub) {
+    return { homeGoals: state.score[0], awayGoals: state.score[1], scorers: state.scorers, stats: state.stats, winner: state.winner };
+  }
+  return {
+    homeGoals: state.score[1],
+    awayGoals: state.score[0],
+    scorers: state.scorers.map((scorer) => ({ ...scorer, team: 1 - scorer.team })),
+    stats: [state.stats[1], state.stats[0]],
+    winner: state.winner === null || state.winner === 'shared' ? state.winner : 1 - state.winner,
+  };
 }
 
 export function recordResult(season, fixture, result) {

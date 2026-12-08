@@ -1,5 +1,6 @@
 // Floodlit stands: Harbour/Lantern ends erupt for their own goal.
 import { CROWD, PITCH, clamp } from './config.js';
+import { disc, project, rect } from './render.js';
 
 export const CROWD_ZONES = [
   { id: 'harbour-end', name: 'Harbour End', x0: 40, x1: 430, strip: 'both' },
@@ -8,11 +9,9 @@ export const CROWD_ZONES = [
   { id: 'lantern-end', name: 'Lantern End', x0: 850, x1: 1240, strip: 'both' },
 ];
 
-export const STAND = { topY: 56, bottomY: 632, h: 32, boardTopY: 88, boardBottomY: 618, boardH: 14 };
-
-export function adBoardTexts(s) {
-  return [s.teams[0].club.name, s.pitch.name, 'TIDELINE DERBY', s.pitch.note, s.teams[1].club.name].map((label) => label.toUpperCase());
-}
+// Screen-space stand bands, identical in both render modes: the far stand
+// fills y62-146 above the pitch, the near silhouettes sit at y636-664.
+export const STAND = { farY: 62, farH: 84, nearY: 636, nearH: 28 };
 
 export function createCrowdZones() {
   const zones = {};
@@ -20,9 +19,7 @@ export function createCrowdZones() {
   return zones;
 }
 
-export function zoneEruption(s, id) {
-  return s.crowdZones?.[id] ?? CROWD.base;
-}
+export function zoneEruption(s, id) { return s.crowdZones?.[id] ?? CROWD.base; }
 
 function crowdEruptionLevel(s) {
   let best = 0;
@@ -59,30 +56,19 @@ export function stepCrowdZones(s) {
   return zones;
 }
 
-export function createCrowd() {
-  return { eruption: 0 };
-}
+export function createCrowd() { return { eruption: 0 }; }
 
-export function stepCrowd(crowd, s) {
-  crowd.eruption = crowdEruptionLevel(s);
-  return crowd.eruption;
+export function stepCrowd(crowd, s) { crowd.eruption = crowdEruptionLevel(s); return crowd.eruption; }
+
+export function crowdHeadRadius(eruption) {
+  if (eruption >= CROWD.labelMin) return 4.6;
+  if (eruption <= 0.2) return 3.4;
+  return 4.0;
 }
 
 function hash01(i, salt) {
   const v = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453;
   return v - Math.floor(v);
-}
-
-function disc(ctx, x, y, r, fill) {
-  ctx.fillStyle = fill;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, 7);
-  ctx.fill();
-}
-
-function rect(ctx, x, y, w, h, fill) {
-  ctx.fillStyle = fill;
-  ctx.fillRect(x, y, w, h);
 }
 
 function zoneClub(s, z, i, salt) {
@@ -91,76 +77,56 @@ function zoneClub(s, z, i, salt) {
   return hash01(i, salt + 21) > 0.5 ? s.teams[0].club : s.teams[1].club;
 }
 
-function drawStandZone(ctx, s, z, y, salt) {
+// One stand zone as colour mass: club-colour bodies, big flags on eruption, no text.
+function drawStandZone(ctx, s, z, y, rows, salt, silhouette) {
   const er = zoneEruption(s, z.id);
   const width = z.x1 - z.x0;
-  const cols = Math.max(10, Math.round(width / 11));
-  const headR = er >= CROWD.labelMin ? 3.6 : er <= 0.2 ? 2.7 : 3.1;
-  for (let row = 0; row < 3; row += 1) {
+  const cols = Math.max(12, Math.round(width / 13));
+  const headR = crowdHeadRadius(er) * (silhouette ? 0.8 : 1);
+  const rowGap = silhouette ? 11 : 15;
+  const bounceAmp = er >= CROWD.labelMin ? 10 * er : er > 0.15 ? er * 5 : 0;
+  for (let row = 0; row < rows; row += 1) {
     for (let col = 0; col < cols; col += 1) {
       const i = row * cols + col;
-      const bounce = er > 0.15 ? Math.abs(Math.sin(s.tick * 0.35 + i * 0.7)) * er * 6 : 0;
-      const x = z.x0 + 7 + (col / cols) * (width - 14) + hash01(i, salt) * 3;
-      const cy = y + 6 + row * 9 - bounce;
+      const bounce = Math.abs(Math.sin(s.tick * 0.35 + i * 0.7)) * bounceAmp;
+      const x = z.x0 + 8 + (col / cols) * (width - 16) + hash01(i, salt) * 3;
+      const cy = y + 8 + row * rowGap - bounce;
       const club = zoneClub(s, z, i, salt);
-      rect(ctx, x - 3.4, cy + 2.4, 6.8, 4.6, hash01(i, salt + 9) > 0.4 ? club.base : club.accent);
-      disc(ctx, x, cy, headR, hash01(i, salt + 4) > 0.5 ? '#e8c39a' : '#b97f4e');
+      const body = silhouette ? 'rgba(6,10,16,0.92)' : hash01(i, salt + 9) > 0.4 ? club.base : club.accent;
+      const head = silhouette ? body : hash01(i, salt + 4) > 0.5 ? '#e8c39a' : '#b97f4e';
+      rect(ctx, x - 4.5, cy + 3, 9, 6, body);
+      disc(ctx, x, cy, headR, head);
     }
   }
-  if (er < CROWD.labelMin) return;
+  if (er < CROWD.labelMin || silhouette) return;
   const club = zoneClub(s, z, 0, salt);
   for (let flag = 0; flag < 3; flag += 1) {
-    const x = z.x0 + 34 + flag * ((width - 68) / 2);
+    const x = z.x0 + 40 + flag * ((width - 80) / 2);
     const wave = Math.sin(s.tick * 0.22 + flag * 1.7) * (2 + er * 4);
     ctx.fillStyle = club.base;
     ctx.beginPath();
-    ctx.moveTo(x, y + 2);
-    ctx.lineTo(x + 20, y + 5 + wave);
-    ctx.lineTo(x, y + 10);
-    ctx.closePath();
-    ctx.fill();
-    rect(ctx, x, y + 2, 3, 11, club.accent);
+    ctx.moveTo(x, y + 4); ctx.lineTo(x + 28, y + 8 + wave); ctx.lineTo(x, y + 20);
+    ctx.closePath(); ctx.fill();
+    rect(ctx, x, y + 4, 3, 16, club.accent);
   }
-  const label = z.name.toUpperCase();
-  ctx.font = '800 16px system-ui, sans-serif';
-  const lw = ctx.measureText(label).width + 16;
-  const cx = (z.x0 + z.x1) / 2;
-  rect(ctx, cx - lw / 2, y + 12, lw, 18, 'rgba(10,18,28,0.9)');
-  ctx.fillStyle = '#ffd94d';
-  ctx.textAlign = 'center';
-  ctx.fillText(label, cx, y + 26);
 }
 
-function drawStand(ctx, s, y, strip, salt) {
-  rect(ctx, PITCH.x, y, PITCH.w, STAND.h, '#0c1521');
-  rect(ctx, PITCH.x, y, PITCH.w, 3, 'rgba(244,247,250,0.1)');
-  rect(ctx, PITCH.x, y + 10, PITCH.w, 8, 'rgba(244,247,250,0.05)');
-  rect(ctx, PITCH.x, y + 20, PITCH.w, 8, 'rgba(244,247,250,0.05)');
-  rect(ctx, 429, y, 2, STAND.h, 'rgba(6,10,16,0.6)');
-  rect(ctx, 849, y, 2, STAND.h, 'rgba(6,10,16,0.6)');
+function drawStand(ctx, s, y, h, strip, salt, silhouette) {
+  rect(ctx, PITCH.x, y, PITCH.w, h, silhouette ? '#0a1119' : '#0c1521');
+  rect(ctx, PITCH.x, y, PITCH.w, 3, 'rgba(244,247,250,0.12)');
+  rect(ctx, 429, y, 2, h, 'rgba(6,10,16,0.6)');
+  rect(ctx, 849, y, 2, h, 'rgba(6,10,16,0.6)');
+  const rows = silhouette ? 2 : 5;
   for (const z of CROWD_ZONES) {
-    if (z.strip === strip || z.strip === 'both') drawStandZone(ctx, s, z, y, salt);
+    if (z.strip === strip || z.strip === 'both') drawStandZone(ctx, s, z, y, rows, salt, silhouette);
   }
-}
-
-function drawBoards(ctx, s, y) {
-  const texts = adBoardTexts(s);
-  const fills = [s.teams[0].club.base, '#16283e', '#123524', '#16283e', s.teams[1].club.base];
-  const segW = PITCH.w / texts.length;
-  texts.forEach((label, i) => {
-    const x = PITCH.x + i * segW;
-    rect(ctx, x, y, segW - 3, STAND.boardH, fills[i]);
-    ctx.font = `800 ${label.length > 20 ? 10 : 12}px system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#f4f7fa';
-    ctx.fillText(label, x + segW / 2 - 1, y + 11);
-  });
 }
 
 function drawConfetti(ctx, s) {
   const er = crowdEruptionLevel(s);
   if (er <= 0.2 || !s.lastGoal) return;
   const goalX = s.lastGoal.team === 0 ? PITCH.goalLineR : PITCH.goalLineL;
+  const mouth = project(goalX, PITCH.centreY);
   const cols = ['#ffd94d', '#ff7a3c', '#7be0d3', '#f4f1e6', '#ff5d8f'];
   const age = s.tick - s.lastGoal.tick;
   ctx.globalAlpha = Math.max(0, er - age / 260);
@@ -168,15 +134,13 @@ function drawConfetti(ctx, s) {
     const radius = age * (1.2 + hash01(i, 31) * 2.6);
     const angle = hash01(i, 47) * Math.PI * 2;
     ctx.fillStyle = cols[i % cols.length];
-    ctx.fillRect(goalX + Math.cos(angle) * radius, PITCH.centreY + Math.sin(angle) * radius * 0.62 + age * 0.35, 5, 3);
+    ctx.fillRect(mouth.x + Math.cos(angle) * radius, mouth.y + Math.sin(angle) * radius * 0.62 + age * 0.35, 5, 3);
   }
   ctx.globalAlpha = 1;
 }
 
 export function drawCrowd(ctx, s) {
-  drawStand(ctx, s, STAND.topY, 'top', 3);
-  drawStand(ctx, s, STAND.bottomY, 'bottom', 17);
-  drawBoards(ctx, s, STAND.boardTopY);
-  drawBoards(ctx, s, STAND.boardBottomY);
+  drawStand(ctx, s, STAND.farY, STAND.farH, 'top', 3, false);
+  drawStand(ctx, s, STAND.nearY, STAND.nearH, 'bottom', 17, true);
   drawConfetti(ctx, s);
 }

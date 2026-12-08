@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { DIFFICULTY, ENTRY_TITLE, MATCH, PASS, SHAPE, STAMINA, SYSTEMS, TRAP } from '../game/src/config.js';
-import { CROWD_ZONES } from '../game/src/crowd.js';
+import { DIFFICULTY, ENTRY_TITLE, MATCH, ONE_TOUCH_MAX_HOLD, PASS, SHAPE, STAMINA, SYSTEMS, TRAP, TRIANGLE } from '../game/src/config.js';
+import { CROWD_ZONES, crowdHeadRadius } from '../game/src/crowd.js';
 import { drawHowWePlay, drawScorerPlate } from '../game/src/hud.js';
 import { drawCrowd } from '../game/src/crowd.js';
 import { totalNamedPlayers } from '../game/src/clubs.js';
@@ -12,11 +12,11 @@ import { PITCHES, pitchEffectText } from '../game/src/pitches.js';
 import { clockText, createMatch } from '../game/src/match.js';
 import { stepStamina } from '../game/src/stamina.js';
 
-const EXPECTED_TITLE = 'TIDELINE DERBY v2: 11v11, 90-second matches, 12 named moves, 8 clubs, 6 pitches, 88 named players, 24 feats - harbour arc over the dive, 3-man quay trap, 4 crowd zones, live ball telemetry';
+const EXPECTED_TITLE = 'TIDELINE DERBY v3: 11v11, 90-second matches, 12 named moves, 8 clubs, 6 pitches, 88 named players, 24 feats - wide one-touch triangles, 3-man quay trap, harbour arc over the dive, 4 erupting stands';
 
-test('entry title ships verbatim at 188 characters', () => {
+test('entry title ships verbatim at 197 characters', () => {
   assert.equal(ENTRY_TITLE, EXPECTED_TITLE);
-  assert.equal(ENTRY_TITLE.length, 188);
+  assert.equal(ENTRY_TITLE.length, 197);
 });
 
 function stubCtx() {
@@ -49,13 +49,19 @@ test('every title number traces to a code constant', () => {
   assert.equal(FEATS.length, 24);
   assert.ok(ENTRY_TITLE.includes('3-man quay trap'));
   assert.equal(TRAP.roles.length, 3);
-  assert.ok(ENTRY_TITLE.includes('4 crowd zones'));
+  assert.ok(ENTRY_TITLE.includes('4 erupting stands'));
   assert.equal(CROWD_ZONES.length, 4);
 });
 
 test('title mechanic clauses are literally true in the tuning', () => {
   assert.ok(ENTRY_TITLE.includes('harbour arc over the dive'));
-  assert.ok(ENTRY_TITLE.includes('live ball telemetry'));
+  assert.ok(ENTRY_TITLE.includes('wide one-touch triangles'));
+  assert.equal(TRIANGLE.minArea, 9000, 'wide is a measured area floor');
+  assert.equal(TRIANGLE.minSpanX, 190, 'wide is a measured span floor');
+  assert.equal(TRIANGLE.minSpanY, 130);
+  assert.equal(ONE_TOUCH_MAX_HOLD, 0.6, 'one-touch is a measured hold ceiling');
+  assert.ok(!ENTRY_TITLE.includes('telemetry'), 'telemetry is no longer a title promise');
+  assert.ok(!ENTRY_TITLE.includes('radar') && !ENTRY_TITLE.includes('ticker'), 'removed plates make no title claim');
   assert.equal(PASS.minSpeed, 400);
   assert.equal(PASS.maxSpeed, 660);
   assert.equal(PASS.triangleSpeedScale, 1.18);
@@ -94,16 +100,21 @@ test('scorer plate phrases match the beatenBy cause', () => {
   }
 });
 
-test('crowd zone labels appear only at eruption 0.7 and above', () => {
+test('crowd zones never speak in text; eruption reads as larger mass', () => {
   const state = createMatch({ seed: 1, homeIndex: 0, awayIndex: 1, pitchIndex: 0, difficultyIndex: 1 });
-  state.crowdZones = { 'harbour-end': 0.08, 'north-side': 0.08, 'south-side': 0.08, 'lantern-end': 0.69 };
-  const quiet = stubCtx();
-  drawCrowd(quiet, state);
-  assert.ok(!quiet.texts.join(' ').includes('LANTERN END'), 'no label below 0.7');
-  state.crowdZones['lantern-end'] = 0.7;
-  const loud = stubCtx();
-  drawCrowd(loud, state);
-  assert.ok(loud.texts.join(' ').includes('LANTERN END'), 'label at 0.7');
+  for (const level of [0.08, 0.69, 0.7, 1]) {
+    state.crowdZones = { 'harbour-end': 0.08, 'north-side': 0.08, 'south-side': 0.08, 'lantern-end': level };
+    const ctx = stubCtx();
+    drawCrowd(ctx, state);
+    assert.ok(!ctx.texts.join(' ').includes('LANTERN END'), `no zone text at eruption ${level}`);
+    assert.ok(!ctx.texts.join(' ').includes('HARBOUR END'), `no zone text at eruption ${level}`);
+  }
+  assert.ok(crowdHeadRadius(0.7) > crowdHeadRadius(0.2), 'eruption enlarges the crowd mass');
+  const hud = readFileSync(new URL('../game/src/hud.js', import.meta.url), 'utf8');
+  assert.ok(!hud.includes('HARBOUR RADAR'), 'radar plate removed from source');
+  assert.ok(!/ticker/i.test(hud), 'ticker removed from source');
+  const crowd = readFileSync(new URL('../game/src/crowd.js', import.meta.url), 'utf8');
+  assert.ok(!crowd.includes('adBoardTexts'), 'ad boards removed from source');
 });
 
 test('HOW WE PLAY caption clauses trace to mechanics', () => {

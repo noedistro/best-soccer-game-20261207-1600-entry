@@ -64,8 +64,8 @@ test('each source file leads with declarations that name its job', () => {
     'sound.js': ['createSound'],
     'crowd.js': ['createCrowd', 'drawCrowd', 'CROWD_ZONES', 'stepCrowdZones'],
     'arcshot.js': ['launchArcShot', 'apexOf', 'keeperBeaten', 'ballTelemetry'],
-    'render.js': ['createRenderer', 'drawScene'],
-    'hud.js': ['drawScoreboard', 'drawProgramme', 'drawFullTime'],
+    'render.js': ['createRenderer', 'drawScene', 'project', 'unproject'],
+    'hud.js': ['drawScoreboard', 'drawProgramme', 'drawFullTime', 'SCORER_PLATE'],
     'shots.js': ['stageShot'],
   };
   for (const [file, keywords] of Object.entries(jobs)) {
@@ -86,6 +86,10 @@ test('hud and render import the v2 system names from config instead of spelling 
   }
   const hud = readSource('hud.js');
   assert.ok(hud.includes('SYSTEMS'), 'hud reads system names from config');
+  assert.ok(!/radar|ticker/i.test(hud), 'hud carries no radar or ticker literals');
+  const render = readSource('render.js');
+  assert.ok(render.includes('function project') || render.includes('project('), 'render headlines its projection');
+  assert.ok(!render.includes('drawFloodlightBeams'), 'floodlight beams are gone');
 });
 
 test('main.js imports in architecture order for the dossier outline', () => {

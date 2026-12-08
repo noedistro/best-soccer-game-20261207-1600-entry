@@ -3,9 +3,7 @@ import { BALL, KEEPER, SHOT, clamp } from './config.js';
 import { ballSpeed } from './ball.js';
 import { curlFor } from './moves.js';
 
-export function apexOf(vz) {
-  return vz > 0 ? (vz * vz) / (2 * BALL.gravity) : 0;
-}
+export function apexOf(vz) { return vz > 0 ? (vz * vz) / (2 * BALL.gravity) : 0; }
 
 export function launchArcShot(ball, charge, shapeValue, aimOffset) {
   const power = clamp(charge, 0, 1);

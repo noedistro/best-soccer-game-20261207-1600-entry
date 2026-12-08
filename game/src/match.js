@@ -5,7 +5,7 @@ import { CLUBS, clubByIndex } from './clubs.js';
 import { pitchByIndex } from './pitches.js';
 import { createRandom } from './random.js';
 import { applyPressCost, canPress, shotSigmaFactor, stepStamina } from './stamina.js';
-import { addShape, createMoveTracker, createShape, detectMoves, shotSigmaDeg, triangleFor, turnoverShape } from './moves.js';
+import { addShape, chainMatchesTriangle, createMoveTracker, createShape, detectMoves, shotSigmaDeg, triangleFor, turnoverShape } from './moves.js';
 import { decidePlayer, formationAnchors, keeperReactionDelay, keeperStep, playerSpeed, pressTrapFor } from './ai.js';
 import { keeperBeaten, launchArcShot } from './arcshot.js';
 import { createCrowdZones, stepCrowdZones } from './crowd.js';
@@ -17,62 +17,22 @@ export function createMatch(opts = {}) {
   const awayClub = clubByIndex(opts.awayIndex ?? 1);
   const difficultyIndex = clamp(opts.difficultyIndex ?? 1, 0, DIFFICULTY.length - 1);
   const state = {
-    tick: 0,
-    time: 0,
-    phase: 'play',
-    phaseTimer: 0,
-    score: [0, 0],
-    teams: [],
-    ball: null,
-    controlled: 9,
-    shape: [createShape(), createShape()],
-    tracker: createMoveTracker(),
-    stats: [freshStats(), freshStats()],
-    scorers: [],
-    eventLog: [],
-    banner: null,
-    scorerPlate: null,
-    lastGoal: null,
-    crowdZones: createCrowdZones(),
-    lastPostTick: null,
-    lastPostSide: null,
-    lastTrapWin: null,
-    kickoffTick: 0,
-    holderSinceTick: 0,
-    lastTouchTeam: 0,
-    halftimeDone: false,
-    cup: Boolean(opts.cup),
-    golden: { active: false, capTick: 0 },
-    winner: null,
-    restart: null,
-    keeperReactTick: [0, 0],
-    crossInfo: null,
-    difficultyIndex,
-    difficulty: DIFFICULTY[difficultyIndex],
-    pitch: pitchByIndex(opts.pitchIndex ?? 0),
-    rng: opts.rng ?? createRandom(opts.seed ?? 1),
-    seed: opts.seed ?? 1,
-    tickEvents: [],
+    tick: 0, time: 0, phase: 'play', phaseTimer: 0, score: [0, 0], teams: [], ball: null, controlled: 9,
+    shape: [createShape(), createShape()], tracker: createMoveTracker(), stats: [freshStats(), freshStats()],
+    scorers: [], eventLog: [], banner: null, scorerPlate: null, lastGoal: null, crowdZones: createCrowdZones(),
+    lastPostTick: null, lastPostSide: null, lastTrapWin: null, kickoffTick: 0, holderSinceTick: 0,
+    lastTouchTeam: 0, halftimeDone: false, cup: Boolean(opts.cup), golden: { active: false, capTick: 0 },
+    winner: null, restart: null, keeperReactTick: [0, 0], crossInfo: null, difficultyIndex,
+    difficulty: DIFFICULTY[difficultyIndex], pitch: pitchByIndex(opts.pitchIndex ?? 0),
+    rng: opts.rng ?? createRandom(opts.seed ?? 1), seed: opts.seed ?? 1, tickEvents: [],
   };
 
   [homeClub, awayClub].forEach((club, team) => {
     const anchors = formationAnchors(club.formation, team);
     const players = anchors.map((anchor, index) => ({
-      team,
-      index,
-      role: anchor.role,
-      name: club.players[index],
-      x: anchor.x,
-      y: anchor.y,
-      homeX: anchor.x,
-      homeY: anchor.y,
-      facing: team === 0 ? 0 : Math.PI,
-      stamina: 100,
-      pace: club.ratings.pace,
-      sprinting: false,
-      decideTick: 0,
-      pressCooldown: 0,
-      stunTicks: 0,
+      team, index, role: anchor.role, name: club.players[index], x: anchor.x, y: anchor.y,
+      homeX: anchor.x, homeY: anchor.y, facing: team === 0 ? 0 : Math.PI, stamina: 100,
+      pace: club.ratings.pace, sprinting: false, decideTick: 0, pressCooldown: 0, stunTicks: 0,
     }));
     state.teams.push({ club, players });
   });
@@ -86,13 +46,9 @@ export function createMatch(opts = {}) {
   return state;
 }
 
-export function chargeFromHold(seconds) {
-  return clamp(seconds / SHOT.chargeSeconds, 0, 1);
-}
+export function chargeFromHold(seconds) { return clamp(seconds / SHOT.chargeSeconds, 0, 1); }
 
-export function minuteOf(state) {
-  return Math.min(MATCH.matchSeconds, Math.floor(state.time));
-}
+export function minuteOf(state) { return Math.min(MATCH.matchSeconds, Math.floor(state.time)); }
 
 export function clockText(state) {
   if (state.golden.active) return "90+ · next goal wins · 30s cap · 90s = 90'";
@@ -137,14 +93,10 @@ export function placeKickoff(state, team) {
   ball.passTarget = null;
   ball.passMeta = null;
   ball.shot = null;
-  ball.curlAccel = 0;
-  ball.arcTrail.length = 0;
-  ball.lastTouchTeam = team;
-  ball.lastTouchPlayer = taker;
-  state.lastTouchTeam = team;
-  state.holderSinceTick = state.tick;
-  state.kickoffTick = state.tick;
-  state.crossInfo = null;
+  ball.curlAccel = 0; ball.arcTrail.length = 0;
+  ball.lastTouchTeam = team; ball.lastTouchPlayer = taker;
+  state.lastTouchTeam = team; state.holderSinceTick = state.tick;
+  state.kickoffTick = state.tick; state.crossInfo = null;
   if (team === 0) state.controlled = taker.index;
   detectMoves(state.tracker, { type: 'kickoff', tick: state.tick });
   state.phase = 'play';
@@ -201,7 +153,8 @@ export function executePass(state, passer, target, opts = {}) {
   const distance = dist(passer.x, passer.y, targetX, targetY);
   const baseSpeed = clamp(360 + distance * 0.62, PASS.minSpeed, PASS.maxSpeed);
   const triangle = triangleFor(state, passer.team);
-  const inTriangle = Boolean(triangle && triangle.players.includes(passer) && triangle.players.includes(target));
+  const inTriangle = Boolean(triangle && triangle.players.includes(passer) && triangle.players.includes(target)
+    && chainMatchesTriangle(state.tracker, triangle));
   const speed = inTriangle ? clamp(baseSpeed * PASS.triangleSpeedScale, PASS.minSpeed, PASS.triangleSpeedCap) : baseSpeed;
   const flightTime = distance / speed;
   const leadX = targetX + (target.vx ?? 0) * flightTime * PASS.leadFactor;
@@ -221,14 +174,8 @@ export function executePass(state, passer, target, opts = {}) {
   ball.passFrom = passer;
   ball.passAim = { x: leadX, y: leadY };
   ball.passMeta = {
-    from: passer.index,
-    releaseTick: state.tick,
-    wide,
-    intoBox,
-    holdSeconds: (state.tick - state.holderSinceTick) / 60,
-    speed,
-    inTriangle,
-    through: Boolean(opts.through),
+    from: passer.index, releaseTick: state.tick, wide, intoBox,
+    holdSeconds: (state.tick - state.holderSinceTick) / 60, speed, inTriangle, through: Boolean(opts.through),
   };
   ball.shot = null;
   ball.curlAccel = 0;
@@ -252,17 +199,9 @@ export function executeShot(state, shooter, charge, aimX, aimY) {
   const arc = launchArcShot(ball, power, state.shape[shooter.team].value, clamp((aimY - shooter.y) / 200, -1, 1));
   const afterCrossTicks = state.crossInfo && state.crossInfo.team === shooter.team ? state.tick - state.crossInfo.tick : null;
   ball.shot = {
-    team: shooter.team,
-    shooter,
-    rising: arc.vz >= SHOT.risingLift,
-    tick: state.tick,
-    onTargetCounted: false,
-    afterCrossTicks,
-    zAtShot: ball.z,
-    apexPx: arc.apexPx,
-    powerPct: arc.powerPct,
-    fromX: ball.x,
-    fromY: ball.y,
+    team: shooter.team, shooter, rising: arc.vz >= SHOT.risingLift, tick: state.tick,
+    onTargetCounted: false, afterCrossTicks, zAtShot: ball.z, apexPx: arc.apexPx,
+    powerPct: arc.powerPct, fromX: ball.x, fromY: ball.y,
   };
   ball.passTarget = null;
   ball.passMeta = null;

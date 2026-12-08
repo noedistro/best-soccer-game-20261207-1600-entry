@@ -41,14 +41,10 @@ export function metricValue(agg, metric) {
   return agg[metric] ?? 0;
 }
 
-export function featProgress(feat, agg) {
-  return Math.min(metricValue(agg, feat.metric), feat.need);
-}
+export function featProgress(feat, agg) { return Math.min(metricValue(agg, feat.metric), feat.need); }
 
 export function unlockedFeats(agg) {
   return FEATS.filter((feat) => metricValue(agg, feat.metric) >= feat.need).map((feat) => feat.id);
 }
 
-export function featCount(agg) {
-  return unlockedFeats(agg).length;
-}
+export function featCount(agg) { return unlockedFeats(agg).length; }

@@ -9,11 +9,11 @@ import { teamStamina } from './stamina.js';
 import { moveById } from './moves.js';
 import { PRESS_TRIGGER } from './ai.js';
 import { clockText, createMatch, stepMatch } from './match.js';
-import { createSeason, cupOpponent, nextFixture, parseSave, recordResult, seasonTable, serializeSeason, simulateMatch } from './league.js';
-import { ACTION, bindInput, createInputState, hitButton, intentFromInput } from './input.js';
+import { createSeason, cupOpponent, fixturePitchIndex, nextFixture, parseSave, playRound, playerResultFor, recordResult, seasonTable, serializeSeason } from './league.js';
+import { ACTION, bindInput, createInputState, hitButton, intentFromInput, pickTeammate, worldPointer } from './input.js';
 import { createSound } from './sound.js';
 import { createCrowd, stepCrowd } from './crowd.js';
-import { SCREEN, createRenderer } from './render.js';
+import { SCREEN, createRenderer, unproject } from './render.js';
 import { drawFullTime, drawMatchHud, drawPaused, drawProgramme, fulltimeButtons, programmeButtons } from './hud.js';
 import { stageShot } from './shots.js';
 
@@ -34,11 +34,6 @@ const crowd = createCrowd();
 
 function announce(message) {
   status.textContent = message;
-}
-
-function fixturePitchIndex(fixture) {
-  const pitchId = CLUBS[fixture.home].homePitch;
-  return Math.max(0, PITCHES.findIndex((pitch) => pitch.id === pitchId));
 }
 
 function shotUi(state) {
@@ -120,17 +115,10 @@ function runGame() {
     const pitchIndex = currentFixture ? fixturePitchIndex(currentFixture) : 0;
     matchSeed += 1;
     matchState = createMatch({
-      seed: season.seed * 1000 + matchSeed,
-      homeIndex: season.playerClub,
-      awayIndex: opponent,
-      pitchIndex,
-      difficultyIndex: season.difficultyIndex,
-      cup: cupMode,
+      seed: season.seed * 1000 + matchSeed, homeIndex: season.playerClub, awayIndex: opponent,
+      pitchIndex, difficultyIndex: season.difficultyIndex, cup: cupMode,
     });
-    exhibition = false;
-    resultRecorded = false;
-    accumulator = 0;
-    screen = SCREEN.PLAY;
+    exhibition = false; resultRecorded = false; accumulator = 0; screen = SCREEN.PLAY;
     sound.whistle();
     announce(`Kickoff against ${CLUBS[opponent].name}. ${clockText(matchState)}.`);
   }
@@ -141,10 +129,8 @@ function runGame() {
     const state = matchState;
     if (cupMode) {
       season.cup.opponent = state.teams[1].club ? CLUBS.indexOf(state.teams[1].club) : cupOpponent(season);
-      season.cup.played = true;
-      season.cup.homeGoals = state.score[0];
-      season.cup.awayGoals = state.score[1];
-      season.cup.winner = state.winner;
+      season.cup.played = true; season.cup.homeGoals = state.score[0];
+      season.cup.awayGoals = state.score[1]; season.cup.winner = state.winner;
       season.cup.scorers = state.scorers;
       recordResult(season, { home: season.playerClub, away: season.cup.opponent, played: false, homeGoals: 0, awayGoals: 0, scorers: [] }, {
         homeGoals: state.score[0], awayGoals: state.score[1], scorers: state.scorers, stats: state.stats, winner: state.winner,
@@ -153,21 +139,8 @@ function runGame() {
       if (seasonTable(season)[0].clubIndex === season.playerClub) season.agg.titles += 1;
       season.finished = true;
     } else if (currentFixture) {
-      const playerHome = currentFixture.home === season.playerClub;
-      const result = playerHome
-        ? { homeGoals: state.score[0], awayGoals: state.score[1], scorers: state.scorers, stats: state.stats, winner: state.winner }
-        : {
-          homeGoals: state.score[1], awayGoals: state.score[0],
-          scorers: state.scorers.map((scorer) => ({ ...scorer, team: 1 - scorer.team })),
-          stats: [state.stats[1], state.stats[0]],
-          winner: state.winner === null || state.winner === 'shared' ? state.winner : 1 - state.winner,
-        };
-      recordResult(season, currentFixture, result);
-      for (const other of season.fixtures) {
-        if (other.round !== currentFixture.round || other.played) continue;
-        const simulated = simulateMatch(season.seed * 1000 + other.round * 37 + other.home * 11 + other.away * 5, other.home, other.away, fixturePitchIndex(other), season.difficultyIndex);
-        recordResult(season, other, simulated);
-      }
+      recordResult(season, currentFixture, playerResultFor(currentFixture, season.playerClub, state));
+      playRound(season, currentFixture.round);
     }
     saveSeason(season);
   }
@@ -194,16 +167,7 @@ function runGame() {
           announce('Back to the programme.');
         } else if (id === 'rematch') rematch();
       } else if (screen === SCREEN.PLAY && matchState) {
-        let best = null;
-        let bestDistance = PRESS_TRIGGER;
-        for (const player of matchState.teams[0].players) {
-          if (player.role === 'GK') continue;
-          const distance = Math.hypot(player.x - point.x, player.y - point.y);
-          if (distance < bestDistance) {
-            bestDistance = distance;
-            best = player;
-          }
-        }
+        const best = pickTeammate(matchState, unproject(point.x, point.y), PRESS_TRIGGER);
         if (best) matchState.controlled = best.index;
       }
       return;
@@ -291,7 +255,7 @@ function runGame() {
     if (screen === SCREEN.PLAY && matchState) {
       accumulator += frameSeconds;
       while (accumulator >= MATCH.step && screen === SCREEN.PLAY) {
-        const intent = intentFromInput(input, matchState);
+        const intent = intentFromInput(input, matchState, unproject);
         const events = stepMatch(matchState, intent);
         playSounds(events);
         stepCrowd(crowd, matchState);
@@ -311,10 +275,11 @@ function runGame() {
     if (screen === SCREEN.PROGRAMME) {
       drawProgramme(ctx, season, { difficultyIndex: season.difficultyIndex });
     } else if (matchState) {
+      const aim = worldPointer(input, unproject);
       renderer.draw(matchState, {
         showAim: matchState.ball.owner?.team === 0,
-        aimX: input.pointer.x,
-        aimY: input.pointer.y,
+        aimX: aim.x,
+        aimY: aim.y,
       });
       if (screen === SCREEN.FULLTIME) drawFullTime(ctx, matchState, season, {});
       else drawMatchHud(ctx, matchState);

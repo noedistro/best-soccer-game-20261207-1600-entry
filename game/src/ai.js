@@ -88,11 +88,16 @@ export function pressTrapFor(state, team) {
   const dir = attackDirection(team);
   const towardCentre = Math.sign(PITCH.centreY - carrier.y);
   const from = ballPassOrigin(state, carrier);
-  const switchPoint = { x: carrier.x, y: PITCH.centreY + (carrier.y < PITCH.centreY ? 200 : -200) };
+  const locker = { x: from.x + (carrier.x - from.x) * TRAP.lockerT, y: from.y + (carrier.y - from.y) * TRAP.lockerT };
+  let coverSide = towardCentre;
+  if (Math.abs(carrier.y - PITCH.centreY) < 20) coverSide = locker.y < PITCH.centreY ? 1 : -1;
   const targets = {
-    closer: { x: carrier.x - dir * 18, y: carrier.y + towardCentre * 22 },
-    locker: { x: from.x + (carrier.x - from.x) * 0.3, y: from.y + (carrier.y - from.y) * 0.3 },
-    cover: { x: (carrier.x + switchPoint.x) / 2, y: (carrier.y + switchPoint.y) / 2 },
+    closer: { x: carrier.x - dir * TRAP.closerGap, y: carrier.y + towardCentre * 16 },
+    locker,
+    cover: {
+      x: carrier.x - dir * 60,
+      y: clamp(carrier.y + coverSide * TRAP.coverLane, PITCH.y + 22, PITCH.y + PITCH.h - 22),
+    },
   };
   const chosen = {};
   const used = new Set();
@@ -145,6 +150,7 @@ export function keeperDiveState(state, team) {
 export function keeperReactionDelay(speed, difficulty) {
   return Math.max(KEEPER.minDelay, KEEPER.baseDelay - speed / KEEPER.speedDivisor) * difficulty.keeperDelayScale;
 }
+
 
 export function keeperTarget(state, team) {
   const goalX = defendGoalX(team);
@@ -237,8 +243,7 @@ export function decidePlayer(state, player) {
       const corner = keeper.y <= PITCH.centreY ? PITCH.mouthY1 - 10 : PITCH.mouthY0 + 10;
       intent.action = 'shoot';
       intent.charge = clamp(0.5 + (345 - goalDistance) / 400, 0.35, 1);
-      intent.aimX = goalX;
-      intent.aimY = corner;
+      intent.aimX = goalX; intent.aimY = corner;
       return intent;
     }
     const triangle = triangleFor(state, player.team);
@@ -257,17 +262,14 @@ export function decidePlayer(state, player) {
         }
       }
       if (vertex && (pressure < 130 || state.rng.next() < 0.3)) {
-        intent.action = 'pass';
-        intent.target = vertex;
-        intent.through = false;
+        intent.action = 'pass'; intent.target = vertex; intent.through = false;
         return intent;
       }
     }
     const { target, score } = bestPassTarget(state, player);
     const wantsPass = target && (pressure < 84 || score > 105 || state.rng.next() < 0.02);
     if (wantsPass && state.tick >= (player.decideTick ?? 0)) {
-      intent.action = 'pass';
-      intent.target = target;
+      intent.action = 'pass'; intent.target = target;
       intent.through = (target.x - player.x) * dir > 130 && laneOpenness(state, player.team, player.x, player.y, target.x, target.y) > 46;
       return intent;
     }
@@ -296,10 +298,11 @@ export function decidePlayer(state, player) {
   if (ball.owner && ball.owner.team === player.team) {
     const triangle = triangleFor(state, player.team);
     if (triangle && triangle.players.includes(player)) {
-      const ownerDistance = dist(player.x, player.y, ball.owner.x, ball.owner.y);
-      if (ownerDistance > 215) {
-        intent.tx = player.x + (ball.owner.x - player.x) * 0.35;
-        intent.ty = player.y + (ball.owner.y - player.y) * 0.35;
+      const receiver = triangle.players.find((mate) => mate !== ball.owner && mate !== player);
+      if (receiver) {
+        const support = wideSupportPoint(ball.owner, receiver, player);
+        intent.tx = support.x;
+        intent.ty = support.y;
       } else {
         intent.tx = player.x;
         intent.ty = player.y;
@@ -368,6 +371,31 @@ export function decidePlayer(state, player) {
   return intent;
 }
 
+// The third vertex holds 130px+ off the carrier-receiver lane on its own side.
+function wideSupportPoint(owner, receiver, player) {
+  const vx = receiver.x - owner.x;
+  const vy = receiver.y - owner.y;
+  const length = Math.hypot(vx, vy) || 1;
+  const t = clamp(((player.x - owner.x) * vx + (player.y - owner.y) * vy) / (length * length), 0, 1);
+  const footX = owner.x + vx * t;
+  const footY = owner.y + vy * t;
+  const offX = player.x - footX;
+  const offY = player.y - footY;
+  const off = Math.hypot(offX, offY);
+  if (off >= 130) return { x: player.x, y: player.y };
+  let px = -vy / length;
+  let py = vx / length;
+  const side = off > 1 ? offX * px + offY * py : (player.y - PITCH.centreY) * py;
+  if (side < 0) {
+    px = -px;
+    py = -py;
+  }
+  return {
+    x: clamp(footX + px * 140, PITCH.x + 14, PITCH.x + PITCH.w - 14),
+    y: clamp(footY + py * 140, PITCH.y + 14, PITCH.y + PITCH.h - 14),
+  };
+}
+
 function trapRoleIntent(trap, player) {
   if (!trap) return null;
   for (const role of TRAP.roles) {
@@ -376,18 +404,12 @@ function trapRoleIntent(trap, player) {
       return {
         tx: clamp(target.x, PITCH.x + 8, PITCH.x + PITCH.w - 8),
         ty: clamp(target.y, PITCH.y + 8, PITCH.y + PITCH.h - 8),
-        sprint: true,
-        action: role === 'cover' ? null : 'press',
-        charge: 0,
-        aimX: attackGoalX(player.team),
-        aimY: PITCH.centreY,
-        target: null,
+        sprint: true, action: role === 'cover' ? null : 'press', charge: 0,
+        aimX: attackGoalX(player.team), aimY: PITCH.centreY, target: null,
       };
     }
   }
   return null;
 }
 
-function ballSpeedBelow(state, limit) {
-  return Math.hypot(state.ball.vx, state.ball.vy) < limit;
-}
+function ballSpeedBelow(state, limit) { return Math.hypot(state.ball.vx, state.ball.vy) < limit; }

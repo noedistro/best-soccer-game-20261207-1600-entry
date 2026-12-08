@@ -1,38 +1,23 @@
 // Ball physics: travel, friction, rising shots, posts, goals and out-of-bounds calls.
 import { ARC, BALL, PITCH } from './config.js';
 
-export const BALL_EVENT = {
-  GOAL_LEFT: 1,
-  GOAL_RIGHT: 2,
-  POST: 4,
-  OUT_SIDE: 8,
-  OUT_BACK: 16,
-  BOUNCE_BOARD: 32,
-};
+export const BALL_EVENT = { GOAL_LEFT: 1, GOAL_RIGHT: 2, POST: 4, OUT_SIDE: 8, OUT_BACK: 16, BOUNCE_BOARD: 32 };
 
 export function createBall() {
   return {
-    x: PITCH.centreX, y: PITCH.centreY,
-    vx: 0, vy: 0, z: 0, vz: 0,
-    owner: null, passTarget: null, passFrom: null,
-    lastTouchTeam: 0, lastTouchPlayer: null,
-    shot: null, curlAccel: 0, looseTicks: 0,
-    arcTrail: [],
+    x: PITCH.centreX, y: PITCH.centreY, vx: 0, vy: 0, z: 0, vz: 0,
+    owner: null, passTarget: null, passFrom: null, lastTouchTeam: 0, lastTouchPlayer: null,
+    shot: null, curlAccel: 0, looseTicks: 0, arcTrail: [],
   };
 }
 
-export function ballSpeed(ball) {
-  return Math.hypot(ball.vx, ball.vy);
-}
+export function ballSpeed(ball) { return Math.hypot(ball.vx, ball.vy); }
 
 export function launchBall(ball, vx, vy, vz = 0) {
   const speed = Math.hypot(vx, vy);
   const scale = speed > BALL.maxSpeed ? BALL.maxSpeed / speed : 1;
-  ball.vx = vx * scale;
-  ball.vy = vy * scale;
-  ball.vz = vz;
-  ball.owner = null;
-  ball.looseTicks = 0;
+  ball.vx = vx * scale; ball.vy = vy * scale; ball.vz = vz;
+  ball.owner = null; ball.looseTicks = 0;
 }
 
 export function isGoal(ball) {
@@ -42,9 +27,7 @@ export function isGoal(ball) {
   return null;
 }
 
-export function shadowOffset(ball) {
-  return ball.z * 0.35;
-}
+export function shadowOffset(ball) { return ball.z * 0.35; }
 
 function postPoints() {
   return [

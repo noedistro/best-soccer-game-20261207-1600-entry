@@ -3,43 +3,21 @@ import { VIEW, clamp } from './config.js';
 import { chargeFromHold } from './match.js';
 
 export const ACTION = {
-  PASS: 'pass',
-  THROUGH: 'through',
-  SHOOT: 'shoot',
-  PRESS: 'press',
-  SWITCH: 'switch',
-  PAUSE: 'pause',
-  MUTE: 'mute',
-  RESTART: 'restart',
-  CONFIRM: 'confirm',
-  DIFFICULTY: 'difficulty',
+  PASS: 'pass', THROUGH: 'through', SHOOT: 'shoot', PRESS: 'press', SWITCH: 'switch',
+  PAUSE: 'pause', MUTE: 'mute', RESTART: 'restart', CONFIRM: 'confirm', DIFFICULTY: 'difficulty',
 };
 
 const KEY_ACTIONS = {
-  KeyJ: ACTION.PASS,
-  KeyL: ACTION.SHOOT,
-  Space: ACTION.PRESS,
-  KeyQ: ACTION.SWITCH,
-  Tab: ACTION.SWITCH,
-  KeyP: ACTION.PAUSE,
-  Escape: ACTION.PAUSE,
-  KeyM: ACTION.MUTE,
-  KeyR: ACTION.RESTART,
-  Enter: ACTION.CONFIRM,
+  KeyJ: ACTION.PASS, KeyL: ACTION.SHOOT, Space: ACTION.PRESS, KeyQ: ACTION.SWITCH, Tab: ACTION.SWITCH,
+  KeyP: ACTION.PAUSE, Escape: ACTION.PAUSE, KeyM: ACTION.MUTE, KeyR: ACTION.RESTART, Enter: ACTION.CONFIRM,
 };
 
 export function createInputState() {
   return {
-    keys: new Set(),
-    actions: [],
+    keys: new Set(), actions: [],
     pointer: { x: VIEW.width / 2, y: VIEW.height / 2, down: false, rightDown: false },
-    shootHeldSince: null,
-    shootCharge: null,
-    clickPass: false,
-    clickShoot: false,
-    moveTarget: null,
-    difficultyPick: null,
-    tick: 0,
+    shootHeldSince: null, shootCharge: null, clickPass: false, clickShoot: false,
+    moveTarget: null, difficultyPick: null, tick: 0,
   };
 }
 
@@ -102,7 +80,26 @@ export function takeActions(state) {
   return actions;
 }
 
-export function intentFromInput(state, matchState) {
+// Screen pointer in world coordinates; only PLAY uses it, buttons stay on screen coords.
+export function worldPointer(state, unproject) {
+  return unproject(state.pointer.x, state.pointer.y);
+}
+
+export function pickTeammate(matchState, worldPoint, maxDistance) {
+  let best = null;
+  let bestDistance = maxDistance;
+  for (const player of matchState.teams[0].players) {
+    if (player.role === 'GK') continue;
+    const distance = Math.hypot(player.x - worldPoint.x, player.y - worldPoint.y);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = player;
+    }
+  }
+  return best;
+}
+
+export function intentFromInput(state, matchState, unproject = null) {
   state.tick += 1;
   let moveX = 0;
   let moveY = 0;
@@ -111,12 +108,14 @@ export function intentFromInput(state, matchState) {
   if (state.keys.has('KeyW') || state.keys.has('ArrowUp')) moveY -= 1;
   if (state.keys.has('KeyS') || state.keys.has('ArrowDown')) moveY += 1;
   const sprint = state.keys.has('ShiftLeft') || state.keys.has('ShiftRight');
-  const intent = { moveX, moveY, sprint, aimX: state.pointer.x, aimY: state.pointer.y };
+  const aim = unproject ? worldPointer(state, unproject) : state.pointer;
+  const intent = { moveX, moveY, sprint, aimX: aim.x, aimY: aim.y };
 
   if (moveX === 0 && moveY === 0 && state.moveTarget && matchState) {
+    const target = unproject ? unproject(state.moveTarget.x, state.moveTarget.y) : state.moveTarget;
     const controlled = matchState.teams[0].players[matchState.controlled];
-    const dx = state.moveTarget.x - controlled.x;
-    const dy = state.moveTarget.y - controlled.y;
+    const dx = target.x - controlled.x;
+    const dy = target.y - controlled.y;
     if (Math.hypot(dx, dy) > 12) {
       intent.moveX = dx / Math.hypot(dx, dy);
       intent.moveY = dy / Math.hypot(dx, dy);

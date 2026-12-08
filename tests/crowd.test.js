@@ -31,6 +31,10 @@ test('a right-hand goal erupts the Lantern End and leaves the Harbour End flat',
   stepCrowdZones(state);
   assert.ok(zoneEruption(state, 'lantern-end') >= 0.8, `lantern at +6 ticks: ${zoneEruption(state, 'lantern-end')}`);
   assert.ok(zoneEruption(state, 'harbour-end') <= 0.2, `harbour at +6 ticks: ${zoneEruption(state, 'harbour-end')}`);
+  state.tick = 102;
+  stepCrowdZones(state);
+  assert.ok(zoneEruption(state, 'lantern-end') >= 0.8, `lantern already erupted at the +2 capture tick: ${zoneEruption(state, 'lantern-end')}`);
+  assert.ok(zoneEruption(state, 'harbour-end') <= 0.2, `harbour flat at +2 ticks: ${zoneEruption(state, 'harbour-end')}`);
 });
 
 test('a left-hand goal mirrors the eruption to the Harbour End', () => {

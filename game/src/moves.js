@@ -16,22 +16,13 @@ export const MOVES = [
   { id: 'full-tide-surge', name: 'Full-Tide Surge', desc: 'Goal within ten seconds of kickoff' },
 ];
 
-const ONE_TWO_TICKS = 72;
-const COUNTER_TICKS = 360;
-const HEADER_TICKS = 24;
-const SURGE_TICKS = 600;
+const ONE_TWO_TICKS = 72, COUNTER_TICKS = 360, HEADER_TICKS = 24, SURGE_TICKS = 600;
 
-export function createShape() {
-  return { value: 0 };
-}
+export function createShape() { return { value: 0 }; }
 
-export function addShape(shape, amount = 1) {
-  shape.value = clamp(shape.value + amount, 0, SHAPE.cap);
-}
+export function addShape(shape, amount = 1) { shape.value = clamp(shape.value + amount, 0, SHAPE.cap); }
 
-export function turnoverShape(shape) {
-  shape.value = Math.floor(shape.value / 2);
-}
+export function turnoverShape(shape) { shape.value = Math.floor(shape.value / 2); }
 
 export function shotSigmaDeg(shapeValue) {
   const index = clamp(Math.round(shapeValue), 0, SHAPE.cap);
@@ -184,7 +175,10 @@ function validTriangle(a, b, c) {
   if (sides.some((side) => side < TRIANGLE.minSide || side > TRIANGLE.maxSide)) return null;
   const area = triangleArea(a, b, c);
   if (area < TRIANGLE.minArea) return null;
-  return { players: [a, b, c], area };
+  const spanX = Math.max(a.x, b.x, c.x) - Math.min(a.x, b.x, c.x);
+  const spanY = Math.max(a.y, b.y, c.y) - Math.min(a.y, b.y, c.y);
+  if (spanX < TRIANGLE.minSpanX && spanY < TRIANGLE.minSpanY) return null;
+  return { players: [a, b, c], area, spanX, spanY };
 }
 
 export function triangleFor(state, team) {
@@ -192,8 +186,9 @@ export function triangleFor(state, team) {
   const mates = state.teams[team].players.filter((player) => player.role !== 'GK');
   let best = null;
   const consider = (a, b, c) => {
+    if ([a, b, c].some((player) => Math.abs(player.x - ball.x) > TRIANGLE.maxSide)) return;
     const candidate = validTriangle(a, b, c);
-    if (candidate && (!best || candidate.area < best.area)) best = candidate;
+    if (candidate && (!best || candidate.area > best.area)) best = candidate;
   };
   if (!ball.owner && ball.passFrom && ball.passTarget && ball.passFrom.team === team && ball.passTarget.team === team) {
     for (const third of mates) {

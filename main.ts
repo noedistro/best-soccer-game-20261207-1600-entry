@@ -1,7 +1,7 @@
-// Tideline Derby v2 hand-in (Node 22, standard library only): copies game/ and screenshots/ beside
+// Tideline Derby v3 hand-in (Node 22, standard library only): copies game/ and screenshots/ beside
 // this file into the output directory and writes dossier.json with the vendored make.fun library.
-// Presentation build: floodlit stands, harbour radar, live ticker and a broadcast scoreboard
-// sit over the unchanged simulation, so the seeded screenshots stay honest.
+// Wide-geometry build: broadcast projection, wide one-touch triangles and erupting stands
+// sit over the seeded simulation, so the screenshots stay honest.
 // The output directory is only ever created and filled, never removed: in the grader it is a
 // mounted volume, so removing it would fail the run. Outside the grader MAKEFUN_OUTPUT_DIR
 // stands in for the output path:  mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts

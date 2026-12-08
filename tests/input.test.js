@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ACTION, applyKey, applyPointer, bindInput, createInputState, hitButton, intentFromInput, mapPointer, takeActions } from '../game/src/input.js';
+import { ACTION, applyKey, applyPointer, bindInput, createInputState, hitButton, intentFromInput, mapPointer, takeActions, worldPointer } from '../game/src/input.js';
 import { createMatch } from '../game/src/match.js';
+import { project, unproject } from '../game/src/render.js';
 import { fulltimeButtons, programmeButtons } from '../game/src/hud.js';
 import { createSeason } from '../game/src/league.js';
 
@@ -102,6 +103,25 @@ test('mouse aim, click pass, right-click shot and click-to-move', () => {
   applyPointer(mover, 'down-left', controlled.x + 200, controlled.y);
   intent = intentFromInput(mover, match);
   assert.ok(intent.moveX > 0.9, 'click-to-move runs toward the pointer');
+});
+
+test('projected pointer aim and click-to-move land on the world point under the cursor', () => {
+  const match = createMatch({ seed: 1, homeIndex: 0, awayIndex: 1, pitchIndex: 0, difficultyIndex: 1 });
+  const state = createInputState();
+  const screen = project(900, 300);
+  applyPointer(state, 'move', screen.x, screen.y);
+  const intent = intentFromInput(state, match, unproject);
+  assert.ok(Math.abs(intent.aimX - 900) < 1e-6, `aim x ${intent.aimX}`);
+  assert.ok(Math.abs(intent.aimY - 300) < 1e-6, `aim y ${intent.aimY}`);
+  const world = worldPointer(state, unproject);
+  assert.ok(Math.abs(world.x - 900) < 1e-6 && Math.abs(world.y - 300) < 1e-6, 'worldPointer agrees');
+
+  const mover = createInputState();
+  const controlled = match.teams[0].players[match.controlled];
+  const goalScreen = project(controlled.x + 200, controlled.y);
+  applyPointer(mover, 'down-left', goalScreen.x, goalScreen.y);
+  const moveIntent = intentFromInput(mover, match, unproject);
+  assert.ok(moveIntent.moveX > 0.9, 'click-to-move runs toward the world point, not the screen point');
 });
 
 test('pointer coordinates map correctly at two canvas sizes', () => {

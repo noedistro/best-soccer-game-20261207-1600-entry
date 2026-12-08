@@ -41,10 +41,19 @@ test('cover stages an honest mid-pass attack with banner and Shape', () => {
   assert.ok(state.shape[state.ball.passFrom.team].value >= 4, 'Shape is built to at least 4');
   const triangle = triangleFor(state, 0);
   assert.ok(triangle, 'Tideline Triangle geometry is active');
+  assert.ok(triangle.area >= 9000, `wide triangle area ${triangle.area}`);
+  assert.ok(triangle.spanX >= 190 || triangle.spanY >= 130, `wide span ${triangle.spanX}x${triangle.spanY}`);
   assert.ok(triangle.players.includes(state.ball.passFrom) && triangle.players.includes(state.ball.passTarget), 'the pass runs along a triangle side');
+  const passDistance = Math.hypot(state.ball.passTarget.x - state.ball.passFrom.x, state.ball.passTarget.y - state.ball.passFrom.y);
+  assert.ok(passDistance >= 160, `long-side pass of ${passDistance.toFixed(0)}px`);
   assert.ok(chainMatchesTriangle(state.tracker, triangle), 'the pass chain names the same three players');
   assert.ok(pressTrapFor(state, 1), 'the Quay Trap is live on the capture tick');
   assert.ok(state.ball.passMeta.holdSeconds <= ONE_TOUCH_MAX_HOLD, 'the pass is one-touch');
+  let nearest = Infinity;
+  for (const side of state.teams) {
+    for (const player of side.players) nearest = Math.min(nearest, Math.hypot(player.x - state.ball.x, player.y - state.ball.y));
+  }
+  assert.ok(nearest >= 60, `ball in open space, nearest player ${nearest.toFixed(0)}px away`);
   assert.equal(state.scorers.length, state.score[0] + state.score[1], 'score comes from goal events only');
   const total = state.score[0] + state.score[1];
   assert.ok(total >= 2 && total <= 5, `cover scoreline ${state.score[0]}-${state.score[1]}`);
@@ -61,7 +70,9 @@ test('goal stages the rising shot crossing the line with the scorer plate', () =
   assert.equal(state.lastGoal.rising, true, 'the shot rose over the keeper');
   assert.ok(['height', 'reach'].includes(state.lastGoal.beatenBy), `keeper beaten by ${state.lastGoal.beatenBy}`);
   assert.ok(state.ball.z >= 34, `ball crossed high at z ${state.ball.z}`);
-  assert.ok(state.lastGoal.fromX >= 880, `arc launched from x ${state.lastGoal.fromX}`);
+  assert.ok(state.lastGoal.fromX >= 760, `arc launched from x ${state.lastGoal.fromX}`);
+  assert.ok(state.lastGoal.apexPx >= 28, `arc apex ${state.lastGoal.apexPx}px reads at cell scale`);
+  assert.equal(state.tick - state.lastGoal.tick, 2, 'capture lands two ticks after the crossing');
   assert.ok(state.ball.x >= PITCH.goalLineR || state.ball.x <= PITCH.goalLineL, 'ball is in the net');
   assert.ok(state.scorerPlate, 'scorer plate is live');
   assert.equal(state.scorerPlate.name, state.scorers[state.scorers.length - 1].name, 'plate names the real scorer');

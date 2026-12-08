@@ -12,21 +12,13 @@ export function stepStamina(player, opts, dt) {
   player.stamina = clamp(player.stamina + delta * dt, 0, 100);
 }
 
-export function applyPressCost(player) {
-  player.stamina = clamp(player.stamina - STAMINA.pressCost, 0, 100);
-}
+export function applyPressCost(player) { player.stamina = clamp(player.stamina - STAMINA.pressCost, 0, 100); }
 
-export function canPress(player) {
-  return player.stamina >= STAMINA.pressMinStamina;
-}
+export function canPress(player) { return player.stamina >= STAMINA.pressMinStamina; }
 
-export function paceFactor(stamina) {
-  return stamina < STAMINA.lowThreshold ? STAMINA.lowPaceFactor : 1;
-}
+export function paceFactor(stamina) { return stamina < STAMINA.lowThreshold ? STAMINA.lowPaceFactor : 1; }
 
-export function shotSigmaFactor(stamina) {
-  return stamina < STAMINA.lowThreshold ? STAMINA.lowShotSigmaFactor : 1;
-}
+export function shotSigmaFactor(stamina) { return stamina < STAMINA.lowThreshold ? STAMINA.lowShotSigmaFactor : 1; }
 
 export function teamStamina(players) {
   if (!players || players.length === 0) return 0;
